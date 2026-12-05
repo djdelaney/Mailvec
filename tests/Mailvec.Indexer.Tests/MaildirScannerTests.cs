@@ -1194,9 +1194,21 @@ public class MaildirScannerTests : IDisposable
             WriteEml("INBOX", "cur", $"{i}.host:2,S", $"body {i}", $"msg-{i}@x");
         _scanner.ScanAll();
 
-        // Sorts first in the directory listing, so the write happens early in
-        // the walk and most of the walk follows it.
-        WriteEml("INBOX", "cur", "0000-new.host", "just arrived", "arrived@x");
+        // The write must happen early in the walk, with most of the walk after
+        // it. The scanner walks Directory.GetFiles order, which is sorted on
+        // macOS but hash order on Linux (ext4 dir_index, seeded per
+        // filesystem), so a name that merely sorts first can land anywhere —
+        // and when it landed last, the probe ran straight after the write,
+        // before any later file could commit it, and failed on a correct
+        // scanner (CI, 2026-12-05). Pick a name the listing actually puts first.
+        var dir = Path.Combine(_root, "INBOX", "cur");
+        var arrived = WriteEml("INBOX", "cur", "0000-new.host", "just arrived", "arrived@x");
+        for (var attempt = 1; Directory.GetFiles(dir)[0] != arrived; attempt++)
+        {
+            attempt.ShouldBeLessThan(2000, "no file name landed first in the directory listing");
+            File.Delete(arrived);
+            arrived = WriteEml("INBOX", "cur", $"0000-new-{attempt}.host", "just arrived", "arrived@x");
+        }
 
         var probes = 0;
         var writerLockWasFree = true;
