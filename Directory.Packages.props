@@ -8,7 +8,7 @@
     <!-- SQLite. The sqlite-vec extension is loaded at runtime from
          runtimes/osx-arm64/native/vec0.dylib; fetch it via
          ops/fetch-sqlite-vec.sh. -->
-    <PackageVersion Include="Microsoft.Data.Sqlite.Core"        Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Data.Sqlite.Core"        Version="11.0.1" />
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3"     Version="3.0.5" />
 
     <!-- MIME parsing -->
@@ -41,17 +41,17 @@
     <PackageVersion Include="BitMiracle.LibTiff.NET"           Version="2.4.660" />
 
     <!-- Generic Host / configuration / logging -->
-    <PackageVersion Include="Microsoft.Extensions.Hosting"                  Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Binder"     Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting"                  Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Binder"     Version="11.0.1" />
     <!-- Explicit refs needed by Mailvec.Core/SharedConfig — Json + EnvironmentVariables -->
     <!-- aren't pulled in transitively by Configuration.Binder. Options and
          Logging.Abstractions are NOT listed: since net11.0 they are part of the
          shared framework, and an explicit reference is NU1510 (an error under
          TreatWarningsAsErrors). See ops/UPGRADING.md, TFM-bump step 7. -->
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Json"                 Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Console"          Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Http"                     Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Json"                 Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Console"          Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Http"                     Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience"          Version="11.0.1" />
 
     <!-- Serilog: rolling-file logging in-process, replaces a custom rotator. -->
@@ -68,13 +68,25 @@
          Rides the same 11.0.x servicing band as the Microsoft.Extensions.*
          cluster — it pulls Microsoft.IdentityModel.* transitively, and that's
          where the JWKS caching/refresh actually lives. -->
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
+    <!-- Transitive-only pin (CentralPackageTransitivePinningEnabled is on in
+         Directory.Build.props, so a PackageVersion with no PackageReference
+         overrides the version the graph asks for). JwtBearer pulls
+         Microsoft.IdentityModel.Tokens, which declares
+         Microsoft.Bcl.Cryptography 10.0.2: vulnerable to CVE-2026-128145
+         (GHSA-jhxf-6qff-p2jg, JSON/CBOR validation DoS), and NU1903 fails
+         restore under TreatWarningsAsErrors. Observed 2026-12-10: even
+         JwtBearer 11.0.1 and IdentityModel 8.25.0 still declare 10.0.2, so no
+         upstream bump clears it. Drop this pin once IdentityModel declares a
+         patched version itself; bump it with each 11.0.x servicing release
+         until then. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography"            Version="11.0.1" />
 
     <!-- CLI -->
     <PackageVersion Include="System.CommandLine"                Version="3.0.0" />
 
     <!-- Testing -->
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing"  Version="11.0.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing"  Version="11.0.1" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk"            Version="18.12.0" />
     <PackageVersion Include="xunit"                             Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio"         Version="4.0.1" />
