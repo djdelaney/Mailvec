@@ -27,8 +27,10 @@ message's Date header, sync 4 s later) and the timer resumed 60 s from that
 sync. The macOS run of this suite passes too; the loop's heredoc and
 kill_group below carry the two portability notes.
 
-Re-check all of the above if the package version moves. To repeat the live
-run from a Mac with Docker Desktop: mount the whole scratch directory (config,
+Re-check all of the above if the package version moves. The move to
+Alpine 3.25 (2026-12-12) did not: it packages the same goimapnotify 2.5.4
+(2.5.4-r5, a rebuild) and isync 1.5.1 (1.5.1-r2), so nothing was re-run.
+To repeat the live run from a Mac with Docker Desktop: mount the whole scratch directory (config,
 Maildir, secret) as ONE bind mount and point the config and MBSYNC_* at paths
 inside it. A bind mount's root, including a single-file mount of the secret,
 appears root-owned inside the VM and fails the loop's preflight; entries below
