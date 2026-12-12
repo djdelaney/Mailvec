@@ -81,7 +81,7 @@ RUN set -eux; \
 # Pull-only IMAP sync sidecar. Config comes from a bind-mounted /etc/mbsyncrc
 # (see ops/mbsyncrc.container.example); the Fastmail app password from a
 # compose file-secret the config's PassCmd cats.
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS mbsync
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS mbsync
 # goimapnotify is the optional IMAP IDLE watcher (MBSYNC_IDLE_FOLDERS; see the
 # loop below). Installed unconditionally so turning IDLE on is an env change,
 # not an image rebuild. A single Go binary (~13 MB), packaged by Alpine.
