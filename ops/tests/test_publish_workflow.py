@@ -77,15 +77,71 @@ class Attestation(unittest.TestCase):
             else:
                 self.assertNotIn("id-token", job, name)
 
-    def test_the_attest_job_checks_out_nothing_and_signs_after_merge(self):
+    def test_no_job_or_workflow_is_granted_everything(self):
+        self.assertNotRegex(TEXT, r"permissions:\s*write-all")
+        self.assertNotRegex(TEXT, r"permissions:\s*read-all")
+
+    def test_the_attest_job_holds_exactly_the_permissions_it_needs(self):
         job = self.jobs()["attest"]
-        self.assertNotIn("actions/checkout", job)
-        self.assertNotIn("run: ./", job)
-        self.assertIn("needs: merge", job)
+        block = re.search(r"(?m)^    permissions:\n((?:      .*\n)+)", job)
+        self.assertIsNotNone(block)
+        granted = {
+            line.split("#")[0].strip()
+            for line in block.group(1).splitlines()
+            if line.split("#")[0].strip()
+        }
+        self.assertEqual(granted, {
+            "contents: read", "packages: read", "id-token: write", "attestations: write",
+        })
+
+    def test_the_attest_job_runs_no_repository_code(self):
+        job = self.jobs()["attest"]
+        for forbidden in ("actions/checkout", "run: ./", "git clone", "git fetch", "curl ", "wget ", "bash ", "source "):
+            self.assertNotIn(forbidden, job, forbidden)
         self.assertIn("actions/attest@", job)
         # Kept off GHCR: a pushed attestation is an untagged manifest the prune
-        # would have to learn about.
-        self.assertNotIn("push-to-registry: true", job)
+        # would have to learn about. Any spelling of true.
+        self.assertNotRegex(job, r"push-to-registry:\s*['\"]?(true|yes|on)")
+
+    def test_what_attest_signs_comes_from_build_never_from_a_tag(self):
+        job = self.jobs()["attest"]
+        self.assertRegex(job, r"needs: \[build, merge\]")
+        for key in ("app_amd64", "app_arm64", "mbsync_amd64", "mbsync_arm64"):
+            self.assertIn(f"needs.build.outputs.{key}", job)
+        # Manifests are fetched by digest and their bytes hashed here.
+        self.assertIn("sha256sum", job)
+        # No tag is ever resolved in this job.
+        self.assertNotIn(":sha-", job)
+        self.assertNotIn(":latest", job)
+        self.assertNotIn("SHORT_SHA", job)
+
+
+class Promote(unittest.TestCase):
+    """A v* tag is added to a verified DIGEST, never copied from a tag by name."""
+
+    PROMOTE = TEXT[TEXT.index("\n  promote:"):]
+
+    def test_promote_verifies_the_attestation_with_an_exact_identity(self):
+        self.assertIn("gh attestation verify", self.PROMOTE)
+        self.assertIn("--cert-identity", self.PROMOTE)
+        self.assertIn(".github/workflows/publish-images.yml@refs/heads/main", self.PROMOTE)
+        self.assertIn("--deny-self-hosted-runners", self.PROMOTE)
+
+    def test_nothing_uses_the_prefix_matching_signer_flag(self):
+        # gh builds an unanchored regex from --signer-workflow, so a workflow
+        # whose path merely starts with this one's would also pass.
+        used = r"--signer-workflow[ =]\S"
+        self.assertNotRegex(TEXT, used)
+        self.assertNotRegex((REPO / "docs" / "deploy-docker.md").read_text(), used)
+
+    def test_promote_binds_the_tag_commit_and_tags_by_digest(self):
+        self.assertIn("org.opencontainers.image.revision", self.PROMOTE)
+        self.assertIn('imagetools create --tag "$TARGET" "${IMAGE}@${DIGEST}"', self.PROMOTE)
+        self.assertNotRegex(self.PROMOTE, r'imagetools create --tag "\$TARGET" "\$SOURCE"')
+
+    def test_promote_may_read_attestations_and_mints_nothing(self):
+        self.assertIn("attestations: read", self.PROMOTE)
+        self.assertNotIn("id-token", self.PROMOTE)
 
 
 if __name__ == "__main__":

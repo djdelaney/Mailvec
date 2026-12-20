@@ -24,13 +24,16 @@
 #             architecture therefore publishes no tag at all; the untagged
 #             digests it leaves are pruned by cleanup.yml.
 #   attest  — signs a SLSA provenance attestation (GitHub's attestation API)
-#             for each tagged index and its two platform manifests, so a host
-#             can check an image was built here, from main, before running it.
-#   promote — a v* tag push builds NOTHING. It finds the sha-<short> image the
-#             merge job already published for the tagged commit and adds the
-#             v* tag to it. A release image is therefore byte-for-byte a build
-#             made from main, and a v* tag can only exist for a commit that
-#             was on main — because nothing else ever produced a sha- image.
+#             for each index and its two platform manifests, so a host can
+#             check an image was built here, from main, before running it. It
+#             signs only digests it derived from build's own outputs, never a
+#             digest read back through a tag.
+#   promote — a v* tag push builds NOTHING. It resolves the sha-<short> image
+#             the merge job published for the tagged commit ONCE, to a digest,
+#             verifies that digest's attestation and that its images carry the
+#             tagged commit as their revision label, and adds the v* tag to
+#             that digest. A release image is therefore byte-for-byte a signed
+#             build made from main, of the tagged commit.
 #             A manual run is held to the same rule by its first step, which
 #             refuses unless CI already succeeded for the commit being built;
 #             without it a dispatch built main's head untested and the
@@ -228,7 +231,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # The multi-platform index digests just tagged, for the attest job.
+    # The index digests just tagged, for the attest job. Read back THROUGH
+    # the tag, so they are CANDIDATES only: anything else holding
+    # packages:write (any workflow on any branch of this repository) can
+    # re-point sha-<short> between the create and the read. attest re-derives
+    # the expected contents from build's outputs and refuses a mismatch.
     outputs:
       app_index: ${{ steps.tag.outputs.app_index }}
       mbsync_index: ${{ steps.tag.outputs.mbsync_index }}
@@ -292,27 +299,37 @@ jobs:
   # Signs a SLSA build-provenance attestation for what merge just published:
   # each image's multi-platform index AND its two platform manifests, the
   # manifests the build job smoke-tested and the ones a host actually runs.
-  # Both are attested because a host pins the index (tag@digest, see
-  # docs/deploy-docker.md) while `promote` re-tags rather than rebuilds: the
-  # platform manifests are content-addressed and reach every v* tag verbatim,
-  # so verifying the platform digest a v* index resolves to holds whatever
-  # promote does to the index itself.
+  #
+  # NOTHING SIGNED HERE IS TAKEN FROM A TAG. A tag is a pointer any workflow
+  # with packages:write can move — and every workflow on every branch of this
+  # repository can ask for that — so a digest read through sha-<short> could
+  # be an image nobody here built, and this job would sign it with main's
+  # identity. What it signs is derived from build's outputs instead: the
+  # per-architecture digests build-push-action returned for the bytes it
+  # pushed and smoke-tested. Each is fetched BY DIGEST and its bytes are
+  # hashed here (a registry answer that does not hash to what was asked for is
+  # refused), which fixes the exact set of child manifests merge combined.
+  # merge's index digest is then accepted only if that index, fetched and
+  # hashed the same way, lists exactly that set — no more, no fewer, same
+  # platforms. A re-pointed tag therefore costs a missing attestation (and
+  # promote refuses to release without one), never a signature on the wrong
+  # bytes.
   #
   # A SEPARATE job, for the same reason as Knapper's ci.yml attest job: the
   # OIDC-minting permission never sits beside repository code (build runs the
-  # Dockerfile and the smoke test). This job checks out nothing; it reads the
-  # registry by digest only, so what it signs is exactly what merge reported.
+  # Dockerfile and the smoke test). This job checks out nothing.
   #
   # The attestation is stored with GitHub's attestation API, NOT pushed to
   # GHCR: a pushed attestation is another untagged manifest, which
   # ops/ghcr-prune.py would have to learn to keep.
   #
-  # Verify with --signer-workflow and --source-ref refs/heads/main, never
-  # --source-digest: this workflow runs on workflow_run, whose OIDC claims
-  # name the default branch's head when the run STARTED, which is the built
-  # commit only while nothing else landed on main in between.
+  # Verify with --cert-identity (exact) and never --source-digest: this
+  # workflow runs on workflow_run, whose OIDC claims name the default branch's
+  # head when the run STARTED, which is the built commit only while nothing
+  # else landed on main in between. The commit is bound by the image's
+  # org.opencontainers.image.revision label instead (see promote).
   attest:
-    needs: merge
+    needs: [build, merge]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -327,34 +344,64 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: List the published digests
+      - name: Derive the digests to sign from build's outputs
         env:
           APP_IMAGE: ghcr.io/${{ github.repository_owner }}/mailvec
           MBSYNC_IMAGE: ghcr.io/${{ github.repository_owner }}/mailvec-mbsync
+          APP_AMD64: ${{ needs.build.outputs.app_amd64 }}
+          APP_ARM64: ${{ needs.build.outputs.app_arm64 }}
+          MBSYNC_AMD64: ${{ needs.build.outputs.mbsync_amd64 }}
+          MBSYNC_ARM64: ${{ needs.build.outputs.mbsync_arm64 }}
           APP_INDEX: ${{ needs.merge.outputs.app_index }}
           MBSYNC_INDEX: ${{ needs.merge.outputs.mbsync_index }}
         run: |
           set -euo pipefail
-          : > subjects.txt
-          subjects() {
-            local image="$1" index="$2" platforms
-            [[ "$index" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::merge reported no valid index digest for ${image} ('$index')" >&2; exit 1; }
-            echo "${index#sha256:}  ${image}" >> subjects.txt
-            # Platform manifests only; the attestation manifests (platform
-            # unknown/unknown) describe these and are not run.
-            platforms="$(docker buildx imagetools inspect --raw "${image}@${index}" \
-              | jq -r '.manifests[] | select(.platform.os != "unknown" and .platform.architecture != "unknown") | .digest')"
-            if [[ "$(grep -c . <<<"$platforms")" != 2 ]]; then
-              echo "::error::${image}@${index} lists $(grep -c . <<<"$platforms") platform manifests, expected 2" >&2
-              exit 1
-            fi
-            while read -r d; do
-              [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::malformed platform digest '$d'" >&2; exit 1; }
-              echo "${d#sha256:}  ${image}" >> subjects.txt
-            done <<<"$platforms"
+          die() { echo "::error::$*" >&2; exit 1; }
+          is_digest() { [[ "$1" =~ ^sha256:[0-9a-f]{64}$ ]]; }
+          # Fetch a manifest by digest and refuse it unless its bytes hash to
+          # that digest: the registry's word for what the digest names is
+          # not taken either.
+          fetch() {
+            local ref="$1" digest="$2" out="$3"
+            docker buildx imagetools inspect --raw "${ref}@${digest}" > "$out"
+            [[ "sha256:$(sha256sum "$out" | cut -d' ' -f1)" == "$digest" ]] \
+              || die "${ref}@${digest}: the registry returned bytes with a different digest"
           }
-          subjects "$APP_IMAGE" "$APP_INDEX"
-          subjects "$MBSYNC_IMAGE" "$MBSYNC_INDEX"
+          # "digest os/arch" per child, sorted: the comparable form of an index.
+          children() { jq -r '.manifests[] | "\(.digest) \(.platform.os)/\(.platform.architecture)"' "$1" | sort; }
+          : > subjects.txt
+          sign() {
+            local image="$1" amd64="$2" arm64="$3" candidate="$4" arch d plat expected
+            for d in "$amd64" "$arm64" "$candidate"; do
+              is_digest "$d" || die "${image}: missing or malformed digest '$d' from build/merge"
+            done
+            expected=""
+            for arch in amd64 arm64; do
+              if [ "$arch" = amd64 ]; then d="$amd64"; else d="$arm64"; fi
+              fetch "$image" "$d" "built-${arch}.json"
+              [[ "$(jq -r .mediaType "built-${arch}.json")" == application/vnd.oci.image.index.v1+json ]] \
+                || die "${image}@${d}: build output is not an index (provenance/SBOM missing?)"
+              # Exactly one runnable image, for the architecture this leg built.
+              plat="$(jq -r '[.manifests[] | select(.platform.os != "unknown")] | if length == 1 then "\(.[0].platform.os)/\(.[0].platform.architecture) \(.[0].digest)" else "bad" end' "built-${arch}.json")"
+              [[ "${plat%% *}" == "linux/${arch}" ]] || die "${image}@${d}: expected one linux/${arch} image, found '${plat}'"
+              is_digest "${plat#* }" || die "${image}@${d}: malformed platform digest"
+              echo "${plat#* sha256:}  ${image}" >> subjects.txt
+              expected+="$(children "built-${arch}.json")"$'\n'
+            done
+            expected="$(sort <<<"${expected%$'\n'}")"
+            # merge's index: signed only if it is exactly the union of what
+            # build pushed. Any other set means the tag moved under merge.
+            fetch "$image" "$candidate" candidate.json
+            if [[ "$(children candidate.json)" != "$expected" ]]; then
+              echo "expected:" >&2; echo "$expected" >&2
+              echo "merge's index ${candidate}:" >&2; children candidate.json >&2
+              die "${image}: the index merge reported is not the combination of build's images. Was sha-<short> re-pointed during merge? Nothing is signed."
+            fi
+            echo "${candidate#sha256:}  ${image}" >> subjects.txt
+          }
+          sign "$APP_IMAGE" "$APP_AMD64" "$APP_ARM64" "$APP_INDEX"
+          sign "$MBSYNC_IMAGE" "$MBSYNC_AMD64" "$MBSYNC_ARM64" "$MBSYNC_INDEX"
+          [[ "$(wc -l < subjects.txt)" == 6 ]] || die "expected 6 subjects, have $(wc -l < subjects.txt)"
           cat subjects.txt
 
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -364,10 +411,15 @@ jobs:
   promote:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    # Long enough to wait out build + merge: ops/release.sh --ship tags the
-    # moment CI goes green, which is BEFORE the workflow_run build of that same
-    # commit has pushed its sha- image.
+    # Long enough to wait out build + merge + attest: ops/release.sh --ship
+    # tags the moment CI goes green, which is BEFORE the workflow_run build of
+    # that same commit has pushed and signed its sha- image.
     timeout-minutes: 65
+    # Job-level, so the attestation lookup is granted here and nowhere else.
+    permissions:
+      contents: read
+      packages: write       # add the v* tag
+      attestations: read    # gh attestation verify
     strategy:
       matrix:
         include:
@@ -405,13 +457,26 @@ jobs:
       # parses it, and git ref names permit " ; | and command substitution. The
       # tag gate above has already pinned it to v<Version>, but this job holds
       # packages:write and a live GHCR login, so the rule holds regardless.
-      - name: Promote the green-main build of this commit
+      #
+      # sha-<short> is resolved ONCE, to a digest, and everything after that
+      # works on the digest: the tag is a pointer that anything with
+      # packages:write can move, so checking it and then copying it by name
+      # would release whatever it pointed at by the second read. The digest
+      # must (1) carry this repository's attestation, signed by this workflow
+      # on main — which only attest grants, and only to images build made —
+      # and (2) be built from THIS tag's commit, by its revision labels: every
+      # main build is signed, so the attestation alone would also pass an
+      # older genuine image swapped in under the new version's name.
+      - name: Promote the signed green-main build of this commit
         env:
           IMAGE: ${{ matrix.image }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          COMMIT="$(git rev-parse HEAD)"
           SOURCE="${IMAGE}:sha-$(git rev-parse --short=7 HEAD)"
           TARGET="${IMAGE}:${GITHUB_REF_NAME}"
+          SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/publish-images.yml@refs/heads/main"
 
           # Immutability: a published release is never re-pointed. Deleting the
           # GHCR version by hand is the (deliberate, visible) way to redo one.
@@ -421,27 +486,47 @@ jobs:
             exit 1
           fi
 
-          # The build job publishes sha-<short> only for a commit that passed CI
-          # on a push to main, so its existence IS the proof. Wait for it: the
-          # tag usually lands while that build is still running.
+          # The tag usually lands while that build is still running, so wait —
+          # for the image AND its attestation, which attest adds after merge.
           for attempt in $(seq 1 120); do
-            if docker buildx imagetools inspect "$SOURCE" >/dev/null 2>&1; then
+            if DIGEST="$(docker buildx imagetools inspect "$SOURCE" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"')" \
+                && [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
+                && gh attestation verify "oci://${IMAGE}@${DIGEST}" \
+                     --repo "$GITHUB_REPOSITORY" \
+                     --cert-identity "$SIGNER" \
+                     --source-ref refs/heads/main \
+                     --deny-self-hosted-runners >/dev/null; then
               break
             fi
             if [[ "$attempt" == 120 ]]; then
-              echo "ERROR: no $SOURCE after 60 minutes. A v* tag can only be promoted from a commit" >&2
-              echo "       that passed CI on main and was published by the build job. Is the tagged" >&2
-              echo "       commit on main, and did its CI + 'Publish images' runs go green?" >&2
+              echo "ERROR: no attested $SOURCE after 60 minutes. A v* tag can only be promoted from a" >&2
+              echo "       commit that passed CI on main and was built and signed by this workflow. Is" >&2
+              echo "       the tagged commit on main, and did its CI + 'Publish images' runs go green?" >&2
               exit 1
             fi
-            echo "Waiting for $SOURCE (attempt $attempt/120)..."
+            echo "Waiting for an attested $SOURCE (attempt $attempt/120)..."
             sleep 30
           done
+          echo "$SOURCE resolved to ${DIGEST}, attestation verified"
 
-          # Copies the source index (both architectures' images + their
-          # provenance/SBOM attestations) under the new name; the platform
-          # manifests — the bytes that run — are the ones the build job
-          # smoke-tested.
-          docker buildx imagetools create --tag "$TARGET" "$SOURCE"
-          docker buildx imagetools inspect "$TARGET"
-          echo "Promoted $SOURCE -> $TARGET"
+          # Both platform images must say they were built from the tagged commit.
+          revs="$(docker buildx imagetools inspect "${IMAGE}@${DIGEST}" --format '{{json .Image}}' \
+            | jq -r 'if has("config") then [.] else [to_entries[] | select(.key | startswith("unknown") | not) | .value] end
+                     | .[] | .config.Labels["org.opencontainers.image.revision"] // "none"')"
+          if [[ "$(grep -c . <<<"$revs")" != 2 ]] || grep -vqx "$COMMIT" <<<"$revs"; then
+            echo "ERROR: ${IMAGE}@${DIGEST} is not a build of ${COMMIT} (revision labels: $(tr '\n' ' ' <<<"$revs"))." >&2
+            echo "       $SOURCE does not name this commit's image; nothing is promoted." >&2
+            exit 1
+          fi
+
+          # Copies the index (both architectures' images + their
+          # provenance/SBOM attestations) under the new name, BY DIGEST. A
+          # single-source create re-pushes the same index bytes, so the release
+          # tag names the very digest verified above — checked, not assumed.
+          docker buildx imagetools create --tag "$TARGET" "${IMAGE}@${DIGEST}"
+          promoted="$(docker buildx imagetools inspect "$TARGET" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          if [[ "$promoted" != "$DIGEST" ]]; then
+            echo "ERROR: $TARGET resolves to $promoted, not the verified $DIGEST." >&2
+            exit 1
+          fi
+          echo "Promoted ${IMAGE}@${DIGEST} ($SOURCE) -> $TARGET"
