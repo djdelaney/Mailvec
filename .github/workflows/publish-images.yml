@@ -31,7 +31,8 @@
 #   promote — a v* tag push builds NOTHING. It resolves the sha-<short> image
 #             the merge job published for the tagged commit ONCE, to a digest,
 #             verifies that digest's attestation and that its images carry the
-#             tagged commit as their revision label, and adds the v* tag to
+#             tagged commit as their revision label and this image's name as
+#             their title label, and adds the v* tag to
 #             that digest. A release image is therefore byte-for-byte a signed
 #             build made from main, of the tagged commit.
 #             A manual run is held to the same rule by its first step, which
@@ -199,6 +200,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.rev.outputs.revision }}
+            org.opencontainers.image.title=mailvec
           # Scoped per image AND architecture so neither evicts another.
           # NOTE: cleanup.yml's cache prune is scoped to nuget-* keys precisely
           # so it doesn't thrash these buildx entries; GitHub's own
@@ -219,6 +221,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.rev.outputs.revision }}
+            org.opencontainers.image.title=mailvec-mbsync
           cache-from: type=gha,scope=mbsync-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=mbsync-${{ matrix.arch }}
 
@@ -298,7 +301,7 @@ jobs:
               exit 1
             fi
           done
-          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          SHORT_SHA="$(git rev-parse HEAD | cut -c1-7)"   # never --short: its length depends on the clone
           publish() {
             local image="$1" amd64="$2" arm64="$3" key="$4"
             echo "Publishing: ${image}:sha-${SHORT_SHA} + :latest"
@@ -514,7 +517,8 @@ jobs:
         run: |
           set -euo pipefail
           COMMIT="$(git rev-parse HEAD)"
-          SOURCE="${IMAGE}:sha-$(git rev-parse --short=7 HEAD)"
+          SOURCE="${IMAGE}:sha-${COMMIT:0:7}"   # as merge names it: never --short, whose length depends on the clone
+          TITLE="${IMAGE##*/}"
           TARGET="${IMAGE}:${GITHUB_REF_NAME}"
           SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/publish-images.yml@refs/heads/main"
 
@@ -535,7 +539,8 @@ jobs:
                      --repo "$GITHUB_REPOSITORY" \
                      --cert-identity "$SIGNER" \
                      --source-ref refs/heads/main \
-                     --deny-self-hosted-runners >/dev/null; then
+                     --deny-self-hosted-runners \
+                     --limit 1000 >/dev/null; then
               break
             fi
             if [[ "$attempt" == 120 ]]; then
@@ -549,13 +554,17 @@ jobs:
           done
           echo "$SOURCE resolved to ${DIGEST}, attestation verified"
 
-          # Both platform images must say they were built from the tagged commit.
-          revs="$(docker buildx imagetools inspect "${IMAGE}@${DIGEST}" --format '{{json .Image}}' \
+          # Both platform images must say they were built from the tagged commit
+          # AS THIS IMAGE. The title matters because both images of one commit
+          # carry the same signer and revision: without it, sha-<short> of one
+          # repository could be pointed at the other's genuine index and be
+          # released under the wrong name.
+          labels="$(docker buildx imagetools inspect "${IMAGE}@${DIGEST}" --format '{{json .Image}}' \
             | jq -r 'if has("config") then [.] else [to_entries[] | select(.key | startswith("unknown") | not) | .value] end
-                     | .[] | .config.Labels["org.opencontainers.image.revision"] // "none"')"
-          if [[ "$(grep -c . <<<"$revs")" != 2 ]] || grep -vqx "$COMMIT" <<<"$revs"; then
-            echo "ERROR: ${IMAGE}@${DIGEST} is not a build of ${COMMIT} (revision labels: $(tr '\n' ' ' <<<"$revs"))." >&2
-            echo "       $SOURCE does not name this commit's image; nothing is promoted." >&2
+                     | .[] | (.config.Labels["org.opencontainers.image.revision"] // "none") + " " + (.config.Labels["org.opencontainers.image.title"] // "none")')"
+          if [[ "$(grep -c . <<<"$labels")" != 2 ]] || grep -vqx "${COMMIT} ${TITLE}" <<<"$labels"; then
+            echo "ERROR: ${IMAGE}@${DIGEST} is not this commit's ${TITLE} image (want '${COMMIT} ${TITLE}'; labels: $(tr '\n' ';' <<<"$labels"))." >&2
+            echo "       $SOURCE does not name this commit's ${TITLE} image; nothing is promoted." >&2
             exit 1
           fi
 

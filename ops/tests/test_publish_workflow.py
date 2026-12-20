@@ -166,6 +166,28 @@ class Promote(unittest.TestCase):
         self.assertIn('imagetools create --tag "$TARGET" "${IMAGE}@${DIGEST}"', self.PROMOTE)
         self.assertNotRegex(self.PROMOTE, r'imagetools create --tag "\$TARGET" "\$SOURCE"')
 
+    def test_each_image_names_itself_and_promote_checks_the_name(self):
+        # Both images of one commit share signer and revision, so only the
+        # title tells mailvec's index from mailvec-mbsync's.
+        self.assertIn("org.opencontainers.image.title=mailvec\n", BUILD)
+        self.assertIn("org.opencontainers.image.title=mailvec-mbsync\n", BUILD)
+        self.assertIn('TITLE="${IMAGE##*/}"', self.PROMOTE)
+        self.assertIn("org.opencontainers.image.title", self.PROMOTE)
+        self.assertIn('"${COMMIT} ${TITLE}"', self.PROMOTE)
+        self.assertIn("org.opencontainers.image.title", (REPO / "docs" / "deploy-docker.md").read_text())
+
+    def test_attestation_lookups_are_not_capped_at_the_default(self):
+        # gh fetches 30 by default; anything with attestations:write can store
+        # more than that for a digest and push the real one out of view.
+        for text in (self.PROMOTE, (REPO / "docs" / "deploy-docker.md").read_text()):
+            calls = re.findall(r"gh attestation verify \"?oci://.*?(?:`|>/dev/null)", text, re.S)
+            self.assertTrue(calls)
+            for call in calls:
+                self.assertIn("--limit 1000", call)
+
+    def test_short_shas_are_a_fixed_prefix_never_git_s_variable_abbreviation(self):
+        self.assertNotRegex(TEXT, r"rev-parse[^\n#]*--short")
+
     def test_promote_may_read_attestations_and_mints_nothing(self):
         self.assertIn("attestations: read", self.PROMOTE)
         self.assertNotIn("id-token", self.PROMOTE)
