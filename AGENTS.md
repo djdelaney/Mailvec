@@ -70,7 +70,7 @@ synthetic mailbox to run the services against.
 >
 > **`ops/release.sh` is the only sanctioned channel.** It is what keeps `<Version>` and `manifest.json` in lockstep, and `publish-images.yml` refuses a `v*` tag that disagrees with `<Version>`. Never hand-edit a version, never tag without a matching bump commit, and never reach for `--ship` unprompted — it pushes and tags on its own.
 >
-> Propose the release **and** the part to bump, then wait. `--patch` for anything; `--minor` for an MCP tool-surface change or a schema migration, where the version is the "back up first" signal in the tag name.
+> Propose the release **and** the part to bump, then wait. `--patch` for anything a host can take unattended; `--minor` for an MCP tool-surface change, a schema migration, or anything an operator must act on (a new required `.env` setting, a manual step, a service removed from `compose.yml`), where the version is the "back up first" signal in the tag name. **`ops/mailvec-update.sh` applies patch releases on a timer with nobody watching**, so a patch that needs a person is not a patch. The updater refuses any release that changes `schema/` regardless (its tests pin it), but it cannot see an operator step, so the bump is where that is decided.
 <!-- END release-approval -->
 
 ## Before you change anything
