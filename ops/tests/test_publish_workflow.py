@@ -41,6 +41,33 @@ class ManualRunGate(unittest.TestCase):
         self.assertRegex((REPO / ".github" / "workflows" / "ci.yml").read_text(), r"(?m)^  push:\n    branches: \[main\]")
 
 
+class OnMainGate(unittest.TestCase):
+    """head_branch is a tag's name for a tag push: a tag called `main` must not
+    pass for the branch. Both build and attest check ancestry of the branch."""
+
+    def gate(self, job_text, before):
+        start = job_text.index("name: Require the commit to be on main")
+        self.assertLess(start, job_text.index(before))
+        step = job_text[start:job_text.index("\n      - ", start)]
+        self.assertIn("git/ref/heads/main", step)
+        self.assertRegex(step, r"compare/\$\{main\}\.\.\.")
+        self.assertIn("identical|behind)", step)
+        self.assertIn("exit 1", step)
+        self.assertNotIn("continue-on-error", step)
+        return step
+
+    def test_build_checks_ancestry_before_login_or_any_repo_code(self):
+        self.gate(BUILD, "docker/login-action")
+        self.assertLess(BUILD.index("name: Require the commit to be on main"),
+                        BUILD.index("name: Require green CI for a manual run"))
+
+    def test_attest_checks_ancestry_of_the_event_commit_before_signing(self):
+        attest = TEXT[TEXT.index("\n  attest:"):TEXT.index("\n  promote:")]
+        step = self.gate(attest, "actions/attest@")
+        self.assertIn("github.event.workflow_run.head_sha", step)
+        self.assertNotIn("needs.build", step)
+
+
 class Checkouts(unittest.TestCase):
     def test_no_checkout_names_a_ref_that_can_move_between_jobs(self):
         # github.ref on a manual run is refs/heads/main, resolved again by

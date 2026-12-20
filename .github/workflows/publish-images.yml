@@ -118,6 +118,28 @@ jobs:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
+      # The `if:` above cannot tell a branch from a TAG: for a tag push,
+      # workflow_run.head_branch is the tag's name, so a tag called `main` on
+      # any commit, with that commit's ci.yml edited to run on it, satisfies
+      # every condition there — and this job would build that commit's
+      # Dockerfile and run its smoke script holding a GHCR login, under a
+      # signing identity that says refs/heads/main. So before any registry
+      # credential and before any repository code runs: the commit must be on
+      # the main BRANCH. Main is resolved through git/ref/heads/main, which a
+      # tag cannot shadow (a bare "main" in the compare API could name the tag).
+      - name: Require the commit to be on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/${main}...${sha}" --jq '.status')
+          case "$status" in
+            identical|behind) echo "$sha is on main ($status)" ;;
+            *) echo "::error::$sha is not on the main branch (compare: $status). Nothing is built." >&2; exit 1 ;;
+          esac
+
       # workflow_run only fires on a green CI. A manual run has no such
       # trigger, so it checks for itself: no successful CI push run for this
       # exact commit, no build. Before the login, so a refused run never
@@ -338,6 +360,24 @@ jobs:
       id-token: write       # the Sigstore signing certificate
       attestations: write   # store the attestation on the repository
     steps:
+      # Re-checked HERE, not only in build: build runs repository code before
+      # it writes the outputs this job trusts, so the gate that matters for
+      # signing must not live only in that job. The commit comes from the
+      # event, never from build. Same rule and same reason as build's gate.
+      - name: Require the commit to be on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit to check ('$SHA')" >&2; exit 1; }
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/${main}...${SHA}" --jq '.status')
+          case "$status" in
+            identical|behind) echo "$SHA is on main ($status)" ;;
+            *) echo "::error::$SHA is not on the main branch (compare: $status). Nothing is signed." >&2; exit 1 ;;
+          esac
+
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
