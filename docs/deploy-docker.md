@@ -15,9 +15,107 @@ docker compose pull
 docker compose up -d
 ```
 
-Each tag is a multi-platform image covering linux/amd64 and linux/arm64, and Docker pulls the one matching the host, so the same reference works on an x86 Linux host and on an Apple Silicon Mac. Releases published before multi-platform support are linux/amd64 only; check a tag with `docker buildx imagetools inspect <image>:vX.Y.Z` and look for `linux/arm64`. Use `v<version>` tags for durable pins; `sha-<gitsha>` tags are pruned. Images for releases before v0.12.1 are no longer pullable: an earlier cleanup job removed their manifests. For a verified immutable pin, append each image's digest (`:vX.Y.Z@sha256:...`). Get it with `docker buildx imagetools inspect <image>:vX.Y.Z --format '{{json .Manifest.Digest}}'`; that is the digest of the multi-platform index, so the pin stays valid on either architecture. Images published from this repository's workflow carry a signed build-provenance attestation, for the index and for each platform manifest. Before deploying a release, resolve its tag once and work only with the digest from then on, because a tag can be moved between two reads: `docker buildx imagetools inspect <image>:vX.Y.Z --format '{{json .Manifest.Digest}}'`. Verify that digest with `gh attestation verify oci://<image>@<digest> --repo djdelaney/Mailvec --cert-identity https://github.com/djdelaney/Mailvec/.github/workflows/publish-images.yml@refs/heads/main --source-ref refs/heads/main --deny-self-hosted-runners --limit 1000` (the default limit of 30 lets a flood of unrelated attestations hide the real one, which fails the check rather than passing it). Use `--cert-identity` with the full URL, not `--signer-workflow`: gh matches the latter as a prefix, so a workflow whose path merely starts with this one's would pass. The attestation proves the image was built on main by this workflow, not which release it is, since every main build is signed. So also check that both platform images are this release's build of this image: `docker buildx imagetools inspect <image>@<digest> --format '{{json .Image}}'` shows each platform's labels. `org.opencontainers.image.revision` must equal `git rev-parse --verify "refs/tags/vX.Y.Z^{commit}"` (resolve that first and stop if it is empty, so an absent tag can never compare as a match; spell it `refs/tags/…`, because a bare `vX.Y.Z` resolves to a local branch of that name if one exists). `org.opencontainers.image.title` must equal the image's own name, `mailvec` or `mailvec-mbsync`: both images of one commit carry the same signature and revision, so without the title check one could be deployed as the other. Releases published before the title label was added lack it. Then pin `:vX.Y.Z@<digest>` in the compose file. Releases published before attestations were added have none. Do not use `--build` with GHCR references; it retags a local build under those names. Do not enable automatic image updates: startup can migrate the archive. Take a [backup](#backups) before updating. `docker compose restart` retains old environment and container settings; use `up -d` to apply changes.
+Each tag is a multi-platform image covering linux/amd64 and linux/arm64, and Docker pulls the one matching the host, so the same reference works on an x86 Linux host and on an Apple Silicon Mac. Releases published before multi-platform support are linux/amd64 only; check a tag with `docker buildx imagetools inspect <image>:vX.Y.Z` and look for `linux/arm64`. Use `v<version>` tags for durable pins; `sha-<gitsha>` tags are pruned. Images for releases before v0.12.1 are no longer pullable: an earlier cleanup job removed their manifests. For a verified immutable pin, append each image's digest (`:vX.Y.Z@sha256:...`). Get it with `docker buildx imagetools inspect <image>:vX.Y.Z --format '{{json .Manifest.Digest}}'`; that is the digest of the multi-platform index, so the pin stays valid on either architecture. Images published from this repository's workflow carry a signed build-provenance attestation, for the index and for each platform manifest. Before deploying a release, resolve its tag once and work only with the digest from then on, because a tag can be moved between two reads: `docker buildx imagetools inspect <image>:vX.Y.Z --format '{{json .Manifest.Digest}}'`. Verify that digest with `gh attestation verify oci://<image>@<digest> --repo djdelaney/Mailvec --cert-identity https://github.com/djdelaney/Mailvec/.github/workflows/publish-images.yml@refs/heads/main --source-ref refs/heads/main --deny-self-hosted-runners --limit 1000` (the default limit of 30 lets a flood of unrelated attestations hide the real one, which fails the check rather than passing it). Use `--cert-identity` with the full URL, not `--signer-workflow`: gh matches the latter as a prefix, so a workflow whose path merely starts with this one's would pass. The attestation proves the image was built on main by this workflow, not which release it is, since every main build is signed. So also check that both platform images are this release's build of this image: `docker buildx imagetools inspect <image>@<digest> --format '{{json .Image}}'` shows each platform's labels. `org.opencontainers.image.revision` must equal `git rev-parse --verify "refs/tags/vX.Y.Z^{commit}"` (resolve that first and stop if it is empty, so an absent tag can never compare as a match; spell it `refs/tags/…`, because a bare `vX.Y.Z` resolves to a local branch of that name if one exists). `org.opencontainers.image.title` must equal the image's own name, `mailvec` or `mailvec-mbsync`: both images of one commit carry the same signature and revision, so without the title check one could be deployed as the other. Releases published before the title label was added lack it. Then pin `:vX.Y.Z@<digest>` in the compose file. Releases published before attestations were added have none. Do not use `--build` with GHCR references; it retags a local build under those names. Do not use a generic automatic image updater (Watchtower, `:latest`): startup can migrate the archive. The supported unattended path is [`ops/mailvec-update.sh`](#unattended-patch-updates), which applies patch releases only and never one that changes the schema. Take a [backup](#backups) before updating. `docker compose restart` retains old environment and container settings; use `up -d` to apply changes.
 
 Check the result with `docker compose ps`, `docker compose exec mcp mailvec doctor`, and `docker compose exec mcp mailvec status`. Release creation is governed by [CLAUDE.md](../CLAUDE.md#releases).
+
+## Unattended patch updates
+
+[`ops/mailvec-update.sh`](../ops/mailvec-update.sh) does the update procedure above on a schedule. It moves the approval to GitHub: cutting a release tag is the decision to deploy it. The host then verifies the images before running them.
+
+**What it applies.** Only a newer patch of the running release (`v0.14.3` to `v0.14.4`). A newer minor or major is reported and left alone, unless you pass `--allow-minor` or name it with `--to`. It never applies a release that changes `schema/`, whatever the flags: a migration needs a preserved pre-migration database to roll back, so it stays a manual job. It also stops, without changing anything, when:
+
+- the clone has edits to tracked files, or is not at the running release;
+- the two pins in `.env` name different releases or are not in the expected form;
+- `mailvec doctor` cannot run beforehand;
+- the release already failed on this host and was rolled back (name it with `--to` to retry);
+- an earlier run stopped part-way through an update (see below).
+
+**What it checks first.** It changes nothing on the host until every one of these passes:
+
+1. The tag's commit is on `main` and descends from the running release.
+2. `<Version>` at that commit equals the tag.
+3. Each image tag resolves once to a digest, and the rest of the run uses only that digest.
+4. The digest carries this repository's attestation, checked with the same flags as above.
+5. Both platform images carry the tag's commit and their own name in their labels.
+
+**What it does.** It then pulls both images by digest, notes which `doctor` checks already fail, and runs your backup command. Then it writes an in-progress record under `.git/mailvec-update/`: the old pins and commit, and the state the checks compare against (never a copy of `.env`, which holds credentials). It checks out the tag, rewrites only the two pin lines in `.env` (same owner and mode; `.env` must be a plain file, not a symlink), and runs `docker compose pull` and `up -d`.
+
+**How it decides the update worked.** Within `--wait-seconds` (default 300):
+
+- every service that was running must be running again;
+- every one that was healthy must be healthy again;
+- every Mailvec container must run the pinned image;
+- every container must then hold steady for `--settle-seconds` (default 60): the same container, no restarts. This is what catches a service with no healthcheck, such as the indexer, that crash-loops under `restart: unless-stopped`, since it reads as running between restarts;
+- `doctor` must not fail a check that passed before;
+- `mailvec status` must succeed.
+
+Otherwise it puts the old pins and commit back and recreates the stack from the images already on the host (`up -d --pull never`), so a rollback works when the registry is the thing that failed. A release that was rolled back is not tried again by later runs; a newer patch still is. Once the outcome is verified, the record moves to `.git/mailvec-update/history/`.
+
+**A run that stops part-way.** A run killed during the update (a timeout, a reboot, `kill -9`) leaves the in-progress record behind. The next run sees it and exits 4 instead of reading the half-applied pins as the running release. Roll it back with `ops/mailvec-update.sh --recover`, or, once you have checked the new release by hand, remove `.git/mailvec-update/in-progress`. SIGTERM, SIGINT and SIGHUP do not need this: the script rolls back itself. `--recover` uses the previous images, so don't prune images until it has run.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Nothing to do, or updated and verified |
+| 1 | Error before the stack was touched: no container recreated, `.env` and the clone unchanged. Tags may have been fetched, images pulled, and the backup may have run |
+| 2 | Usage |
+| 3 | Report mode: an update would be applied |
+| 4 | Needs a person: a newer minor, a schema change, a dirty clone, an interrupted run, a release that failed here before and so on |
+| 5 | The update failed its checks and was rolled back |
+| 6 | The rollback did not verify either; act now. The backup and `.git/mailvec-update/in-progress/record` are the way back |
+
+**Requirements.**
+
+- The Compose directory must be a clone of this repository, checked out at the running release: `git checkout --detach "refs/tags/vX.Y.Z"`.
+- `.env` must pin both images as `ghcr.io/<owner>/mailvec:vX.Y.Z@sha256:...` and `ghcr.io/<owner>/mailvec-mbsync:vX.Y.Z@sha256:...`, one unquoted line each.
+- The host needs `docker` with Compose v2 and buildx, `git`, `jq`, `flock` and `gh`.
+- `gh` needs a token to read the attestations. A fine-grained personal access token with read-only access to public repositories and no permissions is enough, because the repository and its attestations are public. It can do nothing else. Tokens expire, and an expired one makes every run exit 1.
+- Set any Compose profiles you use, such as the tunnel, either with `COMPOSE_PROFILES` in `.env` or with `--profile`, so the updater manages every service you run.
+
+**Run it by hand first.** Without `--apply` it only reports, and exits 3 when it would update. Do one `--apply` by hand too, while you watch, before trusting the timer: the check compares the image ID each container runs with the pinned image's ID, and a Docker setup where those differ (this has not been tested with the containerd image store) would fail every update and every rollback:
+
+```sh
+cd /srv/mailvec                          # your Compose directory
+sudo ops/mailvec-update.sh               # report only
+sudo ops/mailvec-update.sh --apply --backup-cmd '<your backup command>'
+```
+
+**Schedule it** with a systemd timer. The service runs as root because the clone, `.env` and Docker need it:
+
+```ini
+# /etc/systemd/system/mailvec-update.service
+[Unit]
+Description=Mailvec patch update
+Wants=network-online.target
+After=network-online.target docker.service
+# OnFailure=<your alerting unit>   # every nonzero exit, including 4, wants a person
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/mailvec
+LoadCredential=gh-token:/etc/mailvec-update/gh-token
+ExecStart=/srv/mailvec/ops/mailvec-update.sh --apply --backup-cmd '<your backup command>'
+TimeoutStartSec=2h
+# On a timeout systemd sends SIGTERM, which makes the script roll back; give
+# that time to finish (wait plus settle) before systemd kills it outright.
+TimeoutStopSec=10min
+
+# /etc/systemd/system/mailvec-update.timer
+[Unit]
+Description=Weekly Mailvec patch update
+
+[Timer]
+OnCalendar=Sun *-*-* 02:30
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+Store the token root-only (`install -d -m 700 /etc/mailvec-update`, then write the token to `/etc/mailvec-update/gh-token` with mode 0600). Enable the timer with `systemctl enable --now mailvec-update.timer`. The run's output is in `journalctl -u mailvec-update`. Run the service once by hand (`systemctl start mailvec-update`) and read that journal before trusting the timer.
+
+**What it trusts.** The script, `compose.yml` and the rest of the checkout come from the release tag over git, and run with root's authority on the host: a Compose file can mount anything. That is the same trust the manual procedure places in the clone. The checkout is held to "a tag on `main`", and the repository's tag and branch rules limit who can create one. The images, which hold the code that reads mail, are what the attestation verifies.
 
 ## Migrating the archive from a macOS install
 
