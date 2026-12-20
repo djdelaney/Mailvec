@@ -31,7 +31,7 @@ SIGNER = f"https://github.com/{OWNER}/Mailvec/.github/workflows/publish-images.y
 # The stand-in docker. Its whole world is one JSON file: the registry, the
 # attestations and the stack, so a test states a scenario by editing it.
 DOCKER_STUB = r'''#!/usr/bin/env python3
-import json, os, re, sys
+import json, os, re, signal, sys
 cfg_path = os.environ["STUB_CONFIG"]
 cfg = json.load(open(cfg_path))
 args = sys.argv[1:]
@@ -74,9 +74,19 @@ if args[:2] == ["image", "inspect"]:
     sys.exit(0)
 
 if args[0] == "inspect":
+    # --format '{{.Image}} {{.RestartCount}} {{.State.StartedAt}}' <id>
     service = args[-1][len("c-"):]
     pin = cfg["running"]["MAILVEC_MBSYNC_IMAGE" if service == "mbsync" else "MAILVEC_IMAGE"]
-    print(image_id(by_digest(pin)))
+    if cfg.get("ups", 0) >= 1 and service in cfg.get("stale_after_up", {}):
+        pin = cfg["stale_after_up"][service]
+    restarts = 0
+    if cfg["running"]["MAILVEC_IMAGE"] in cfg.get("crashloop_pins", []) and service == "indexer":
+        # Never unhealthy, always "running" when sampled: only the restart
+        # count gives a crash loop away.
+        cfg["inspects"] = cfg.get("inspects", 0) + 1
+        save()
+        restarts = cfg["inspects"]
+    print(f"{image_id(by_digest(pin))} {restarts} 2026-12-20T00:00:00Z")
     sys.exit(0)
 
 if args[0] == "compose":
@@ -98,16 +108,24 @@ if args[0] == "compose":
             print(json.dumps({"Service": svc, "State": state, "Health": health, "Image": image, "ID": "c-" + svc}))
         sys.exit(0)
     if rest[0] == "pull":
-        sys.exit(0)
+        sys.exit(1 if cfg.get("registry_down_after_up") and cfg.get("ups", 0) >= 1 else 0)
     if rest[:2] == ["up", "-d"]:
+        if cfg.get("registry_down_after_up") and cfg.get("ups", 0) >= 1 and rest[2:] != ["--pull", "never"]:
+            sys.exit(1)
         cfg["running"] = env_pins()
         cfg["ups"] = cfg.get("ups", 0) + 1
         save()
+        # The script is this process's parent: kill it mid-update, the way a
+        # timeout or a reboot would.
+        if cfg["ups"] == 1 and cfg.get("signal_on_first_up"):
+            os.kill(os.getppid(), getattr(signal, cfg["signal_on_first_up"]))
         sys.exit(0)
     if rest[0] == "exec" and rest[3:5] == ["mailvec", "doctor"]:
         pin = cfg["running"]["MAILVEC_IMAGE"]
         if pin in cfg.get("doctor_cannot_run", []):
             sys.exit(137)
+        if pin in cfg.get("doctor_silent_for", []):
+            sys.exit(1)  # what compose exec answers when it cannot exec at all
         fails = cfg.get("doctor_fail_always", []) + cfg.get("doctor_fail_for", {}).get(pin, [])
         checks = [{"section": "config", "name": "Database", "status": "ok", "detail": ""}]
         checks += [{"section": "pipeline", "name": n, "status": "fail", "detail": ""} for n in fails]
@@ -129,7 +147,8 @@ if args[:2] != ["attestation", "verify"]:
 subject = args[2][len("oci://"):]
 def opt(name):
     return args[args.index(name) + 1] if name in args else None
-ok = (subject in cfg["attested"]
+ok = (bool(os.environ.get("GH_TOKEN"))
+      and subject in cfg["attested"]
       and opt("--cert-identity") == cfg["signer"]
       and opt("--source-ref") == "refs/heads/main"
       and "--deny-self-hosted-runners" in args
@@ -243,17 +262,26 @@ class UpdaterTests(unittest.TestCase):
                 self.config["attested"].append(f"{image}@{d}")
             self.config["pullable"].append(f"{image}@{d}")
 
-    def run_update(self, *args, apply=True, backup=True):
+    def run_update(self, *args, apply=True, backup=True, env=None):
         self.config_path.write_text(json.dumps(self.config))
-        argv = [str(SCRIPT), "--stack", str(self.stack), "--wait-seconds", "0", "--profile", "tunnel"]
+        argv = [str(SCRIPT), "--stack", str(self.stack), "--profile", "tunnel"]
+        if "--wait-seconds" not in args:
+            argv += ["--wait-seconds", "0", "--settle-seconds", "0"]
         if apply:
             argv.append("--apply")
             if backup:
                 argv += ["--backup-cmd", f"echo backup >> {self.backups}"]
         argv += list(args)
-        result = subprocess.run(argv, env=self.env, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(argv, env=env or self.env, capture_output=True, text=True, timeout=120)
         self.config = json.loads(self.config_path.read_text())
         return result
+
+    def pin(self, image, tag):
+        name = "mailvec" if image == APP else "mailvec-mbsync"
+        return f"{image}:{tag}@{digest(name, tag)}"
+
+    def state_dir(self):
+        return self.stack / ".git" / "mailvec-update"
 
     def pins(self):
         return {k: v for k, v in (l.split("=", 1) for l in (self.stack / ".env").read_text().splitlines())
@@ -299,27 +327,65 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("COMPOSE_PROFILES=tunnel\n", text)
         self.assertEqual(list(self.stack.glob(".env.mailvec-update.*")), [])
 
-    def test_the_rollback_record_holds_pins_and_commit_never_the_env(self):
+    def test_the_record_holds_pins_and_commit_never_the_env(self):
         self.push_release("v0.14.4")
-        self.run_update()
-        records = list((self.stack / ".git" / "mailvec-update").iterdir())
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.state_dir() / "in-progress").exists())
+        records = list((self.state_dir() / "history").iterdir())
         self.assertEqual(len(records), 1)
-        record = records[0].read_text()
+        self.assertTrue(records[0].name.endswith("-v0.14.3-to-v0.14.4-deployed"), records[0].name)
+        record = (records[0] / "record").read_text()
         self.assertIn(f"MAILVEC_IMAGE={self.old_app}", record)
         self.assertIn(f"commit={self.commits['v0.14.3']}", record)
-        self.assertNotIn("do-not-copy-me", record)
+        for f in self.state_dir().rglob("*"):
+            if f.is_file():
+                self.assertNotIn("do-not-copy-me", f.read_text(), f)
 
     def test_the_backup_runs_before_anything_changes(self):
         self.push_release("v0.14.4")
-        self.run_update()
-        log = self.log_path.read_text().splitlines()
-        # The backup command is not docker, so it shows as the gap between
-        # the last read of the old stack and the first change: check order
-        # via compose calls instead.
-        up = next(i for i, l in enumerate(log) if "compose --profile tunnel up -d" in l)
-        doctor = next(i for i, l in enumerate(log) if "mailvec doctor" in l)
-        self.assertLess(doctor, up)
-        self.assertTrue(self.backups.exists())
+        seen = self.tmp / "seen-by-backup"
+        # What the backup sees: the clone's commit, the pins, and whether
+        # compose up has run yet.
+        cmd = (f"git rev-parse HEAD >> {seen}; grep '^MAILVEC_' .env >> {seen}; "
+               f"grep -c 'up -d' {self.log_path} >> {seen} || true")
+        result = self.run_update("--backup-cmd", cmd, backup=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(seen.read_text().splitlines(), [
+            self.commits["v0.14.3"],
+            f"MAILVEC_IMAGE={self.old_app}",
+            f"MAILVEC_MBSYNC_IMAGE={self.old_mbsync}",
+            "0",
+        ])
+
+    def test_the_backup_command_is_not_logged(self):
+        self.push_release("v0.14.4")
+        result = self.run_update("--backup-cmd", f"echo s3cr3t-in-a-command > /dev/null", backup=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("s3cr3t-in-a-command", result.stdout + result.stderr)
+
+    def test_the_token_reaches_gh_and_nothing_else(self):
+        self.push_release("v0.14.4")
+        creds = self.tmp / "creds"
+        creds.mkdir()
+        (creds / "gh-token").write_text("tok-from-credential")
+        env = {k: v for k, v in self.env.items() if k != "GH_TOKEN"}
+        env["CREDENTIALS_DIRECTORY"] = str(creds)
+        seen = self.tmp / "backup-env"
+        result = self.run_update("--backup-cmd", f"env > {seen}", backup=False, env=env)
+        # gh refuses without a token, so exit 0 proves gh received it.
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("tok-from-credential", seen.read_text())
+
+    def test_a_backup_that_leaves_a_process_behind_does_not_hold_the_lock(self):
+        self.push_release("v0.14.4")
+        pid_file = self.tmp / "straggler.pid"
+        result = self.run_update("--backup-cmd", f"sleep 30 </dev/null >/dev/null 2>&1 & echo $! > {pid_file}", backup=False)
+        self.addCleanup(lambda: os.kill(int(pid_file.read_text()), 9) if pid_file.exists() else None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        again = self.run_update()
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn("nothing to do", again.stdout)
 
     def test_check_mode_reports_and_changes_nothing(self):
         self.push_release("v0.14.4")
@@ -408,6 +474,70 @@ class UpdaterTests(unittest.TestCase):
         result = self.run_update(backup=False)
         self.assertEqual(result.returncode, 2)
 
+    def test_allow_minor_takes_the_newest_minor_of_the_major(self):
+        self.push_release("v0.15.0")
+        self.push_release("v0.15.1")
+        self.push_release("v1.0.0")
+        result = self.run_update("--allow-minor")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(git(self.stack, "rev-parse", "HEAD"), self.commits["v0.15.1"])
+        self.assertIn("v1.0.0", result.stdout)
+
+    def test_releases_compare_as_numbers(self):
+        for tag in ("v0.14.9", "v0.14.10"):
+            self.push_release(tag)
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(git(self.stack, "rev-parse", "HEAD"), self.commits["v0.14.10"])
+
+    def test_a_downgrade_is_left_for_a_person(self):
+        result = self.run_update("--to", "v0.14.2")
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assert_unchanged(result)
+
+    def test_a_pin_without_a_digest_still_updates(self):
+        self.push_release("v0.14.4")
+        env = self.stack / ".env"
+        env.write_text(env.read_text().replace(self.old_app, f"{APP}:v0.14.3"))
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.pins()["MAILVEC_IMAGE"], self.pin(APP, "v0.14.4"))
+
+    def test_a_symlinked_env_is_left_for_a_person(self):
+        self.push_release("v0.14.4")
+        real = self.tmp / "real.env"
+        (self.stack / ".env").rename(real)
+        (self.stack / ".env").symlink_to(real)
+        result = self.run_update()
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertIn("symlink", result.stderr)
+        self.assertTrue((self.stack / ".env").is_symlink())
+        self.assertEqual(self.config.get("ups", 0), 0)
+
+    def test_a_pin_compose_would_read_instead_is_left_for_a_person(self):
+        self.push_release("v0.14.4")
+        env = self.stack / ".env"
+        original = env.read_text()
+        for extra in (f"export MAILVEC_IMAGE={self.old_app}\n", f"  MAILVEC_IMAGE={self.old_app}\n"):
+            with self.subTest(line=extra):
+                env.write_text(original + extra)
+                result = self.run_update()
+                self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+                self.assertEqual(self.config.get("ups", 0), 0)
+        env.write_text(original)
+        with self.subTest("set in the environment"):
+            result = self.run_update(env=dict(self.env, MAILVEC_IMAGE=self.old_app))
+            self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+            self.assertIn("environment", result.stderr)
+
+    def test_a_branch_named_like_a_release_does_not_shadow_the_tag(self):
+        self.push_release("v0.14.4")
+        git(self.stack, "fetch", "-q", "origin", "refs/tags/v0.14.4:refs/tags/v0.14.4")
+        git(self.stack, "branch", "v0.14.4", self.commits["v0.14.3"])
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(git(self.stack, "rev-parse", "HEAD"), self.commits["v0.14.4"])
+
     # --- what it refuses to trust ------------------------------------------------
 
     def test_an_unattested_image_is_refused(self):
@@ -459,6 +589,46 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("not on origin's main", result.stderr)
         self.assert_unchanged(result)
+
+    def test_a_release_deleted_at_origin_is_not_deployed(self):
+        self.push_release("v0.14.4")
+        self.assertEqual(self.run_update(apply=False).returncode, 3)  # the clone has now seen the tag
+        git(self.work, "push", "-q", "origin", ":refs/tags/v0.14.4")
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("nothing to do", result.stdout)
+        self.assert_unchanged(result)
+
+    def test_a_release_tag_that_moved_is_refused(self):
+        self.push_release("v0.14.4")
+        self.assertEqual(self.run_update(apply=False).returncode, 3)
+        git(self.work, "tag", "-f", "-a", "v0.14.4", "-m", "moved", self.commits["v0.14.3"])
+        git(self.work, "push", "-q", "-f", "origin", "refs/tags/v0.14.4")
+        result = self.run_update()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assert_unchanged(result)
+
+    def test_labels_wrong_on_one_platform_are_refused(self):
+        self.push_release("v0.14.4")
+        labels = self.config["labels"][f"{APP}@{digest('mailvec', 'v0.14.4')}"]
+        labels["linux/arm64"] = {"config": {"Labels": {
+            "org.opencontainers.image.revision": self.commits["v0.14.3"],
+            "org.opencontainers.image.title": "mailvec"}}}
+        result = self.run_update()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assert_unchanged(result)
+
+    def test_each_tag_is_read_once_and_everything_after_uses_the_digest(self):
+        self.push_release("v0.14.4")
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log = self.log_path.read_text().splitlines()
+        for image in (APP, MBSYNC):
+            reads = [l for l in log if f"{image}:v0.14.4" in l and "compose" not in l]
+            self.assertEqual(reads, [f"docker buildx imagetools inspect {image}:v0.14.4 --format {{{{json .Manifest.Digest}}}}"])
+        for line in log:
+            if line.startswith(("docker pull", "gh attestation")) or "{{json .Image}}" in line:
+                self.assertIn("@sha256:", line)
 
     def test_a_tag_whose_version_disagrees_is_refused(self):
         self.push_release("v0.14.4")
@@ -516,6 +686,113 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 6, result.stdout + result.stderr)
         self.assertIn("ROLLBACK DID NOT VERIFY", result.stderr)
         self.assertEqual(self.pins(), {"MAILVEC_IMAGE": self.old_app, "MAILVEC_MBSYNC_IMAGE": self.old_mbsync})
+        # The record stays, so the next run stops for a person.
+        self.assertTrue((self.state_dir() / "in-progress" / "record").exists())
+        again = self.run_update()
+        self.assertEqual(again.returncode, 4, again.stdout + again.stderr)
+        self.assertIn("--recover", again.stderr)
+
+    def test_the_rollback_does_not_need_the_registry(self):
+        self.push_release("v0.14.4")
+        self.config["broken_pins"] = [self.pin(APP, "v0.14.4")]
+        self.config["registry_down_after_up"] = True
+        result = self.run_update()
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertIn("docker compose --profile tunnel up -d --pull never", self.log_path.read_text())
+        self.assertEqual(self.config["running"]["MAILVEC_IMAGE"], self.old_app)
+
+    def test_a_crash_looping_service_without_a_healthcheck_is_rolled_back(self):
+        self.push_release("v0.14.4")
+        self.config["crashloop_pins"] = [self.pin(APP, "v0.14.4")]
+        result = self.run_update("--wait-seconds", "4", "--settle-seconds", "2")
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertIn("kept restarting", result.stderr)
+        self.assertEqual(self.config["running"]["MAILVEC_IMAGE"], self.old_app)
+
+    def test_a_container_left_on_the_old_image_is_rolled_back(self):
+        self.push_release("v0.14.4")
+        # mbsync keeps running the old image after up -d.
+        self.config["stale_after_up"] = {"mbsync": self.old_mbsync}
+        result = self.run_update()
+        # The rollback's own check passes: the old image is what mbsync runs.
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertIn("mbsync runs", result.stderr)
+
+    def test_empty_doctor_output_is_no_answer(self):
+        self.push_release("v0.14.4")
+        with self.subTest("before the update"):
+            self.config["doctor_silent_for"] = [self.old_app]
+            result = self.run_update()
+            self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+            self.assert_unchanged(result)
+        with self.subTest("after the update"):
+            self.config["doctor_silent_for"] = [self.pin(APP, "v0.14.4")]
+            result = self.run_update()
+            self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+            self.assertIn("doctor did not run", result.stderr)
+
+    def test_a_release_that_failed_here_is_not_retried_until_named(self):
+        self.push_release("v0.14.4")
+        self.config["broken_pins"] = [self.pin(APP, "v0.14.4")]
+        self.assertEqual(self.run_update().returncode, 5)
+        ups = self.config["ups"]
+        again = self.run_update()
+        self.assertEqual(again.returncode, 4, again.stdout + again.stderr)
+        self.assertIn("--to v0.14.4", again.stderr)
+        self.assertEqual(self.config["ups"], ups)
+        with self.subTest("--to retries it"):
+            self.config["broken_pins"] = []
+            retry = self.run_update("--to", "v0.14.4")
+            self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+            self.assertFalse((self.state_dir() / "failed" / "v0.14.4").exists())
+
+    def test_a_newer_patch_is_taken_after_a_failed_one(self):
+        self.push_release("v0.14.4")
+        self.config["broken_pins"] = [self.pin(APP, "v0.14.4")]
+        self.assertEqual(self.run_update().returncode, 5)
+        self.push_release("v0.14.5")
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(git(self.stack, "rev-parse", "HEAD"), self.commits["v0.14.5"])
+
+    # --- a run that does not finish --------------------------------------------------
+
+    def test_sigterm_mid_update_rolls_back(self):
+        self.push_release("v0.14.4")
+        self.config["signal_on_first_up"] = "SIGTERM"
+        result = self.run_update()
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertIn("interrupted", result.stderr)
+        self.assertEqual(self.pins(), {"MAILVEC_IMAGE": self.old_app, "MAILVEC_MBSYNC_IMAGE": self.old_mbsync})
+        self.assertEqual(self.config["running"]["MAILVEC_IMAGE"], self.old_app)
+        self.assertFalse((self.state_dir() / "in-progress").exists())
+
+    def test_a_killed_run_stops_the_next_one_and_recover_rolls_it_back(self):
+        self.push_release("v0.14.4")
+        self.config["signal_on_first_up"] = "SIGKILL"
+        killed = self.run_update()
+        self.assertEqual(killed.returncode, -9, killed.stdout + killed.stderr)
+        # Half-applied: the new release is running and pinned, never verified.
+        self.assertEqual(self.config["running"]["MAILVEC_IMAGE"], self.pin(APP, "v0.14.4"))
+        self.config["signal_on_first_up"] = None
+        with self.subTest("the next run stops for a person"):
+            result = self.run_update()
+            self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+            self.assertIn("--recover", result.stderr)
+            report = self.run_update(apply=False)
+            self.assertEqual(report.returncode, 4, report.stdout + report.stderr)
+        with self.subTest("--recover rolls it back"):
+            result = self.run_update("--recover", apply=False)
+            self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+            self.assertEqual(self.pins(), {"MAILVEC_IMAGE": self.old_app, "MAILVEC_MBSYNC_IMAGE": self.old_mbsync})
+            self.assertEqual(git(self.stack, "rev-parse", "HEAD"), self.commits["v0.14.3"])
+            self.assertEqual(self.config["running"]["MAILVEC_IMAGE"], self.old_app)
+            self.assertFalse((self.state_dir() / "in-progress").exists())
+
+    def test_recover_with_nothing_to_recover_does_nothing(self):
+        result = self.run_update("--recover", apply=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_unchanged(result)
 
     # --- one at a time -------------------------------------------------------------
 

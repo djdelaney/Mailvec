@@ -27,7 +27,9 @@ Check the result with `docker compose ps`, `docker compose exec mcp mailvec doct
 
 - the clone has edits to tracked files, or is not at the running release;
 - the two pins in `.env` name different releases or are not in the expected form;
-- `mailvec doctor` cannot run beforehand.
+- `mailvec doctor` cannot run beforehand;
+- the release already failed on this host and was rolled back (name it with `--to` to retry);
+- an earlier run stopped part-way through an update (see below).
 
 **What it checks first.** It changes nothing on the host until every one of these passes:
 
@@ -37,26 +39,30 @@ Check the result with `docker compose ps`, `docker compose exec mcp mailvec doct
 4. The digest carries this repository's attestation, checked with the same flags as above.
 5. Both platform images carry the tag's commit and their own name in their labels.
 
-**What it does.** It then pulls both images by digest, notes which `doctor` checks already fail, and runs your backup command. Then it records the old pins and commit under `.git/mailvec-update/` (never a copy of `.env`, which holds credentials). It checks out the tag, rewrites only the two pin lines in `.env` (same owner and mode), and runs `docker compose pull` and `up -d`.
+**What it does.** It then pulls both images by digest, notes which `doctor` checks already fail, and runs your backup command. Then it writes an in-progress record under `.git/mailvec-update/`: the old pins and commit, and the state the checks compare against (never a copy of `.env`, which holds credentials). It checks out the tag, rewrites only the two pin lines in `.env` (same owner and mode; `.env` must be a plain file, not a symlink), and runs `docker compose pull` and `up -d`.
 
 **How it decides the update worked.** Within `--wait-seconds` (default 300):
 
 - every service that was running must be running again;
 - every one that was healthy must be healthy again;
 - every Mailvec container must run the pinned image;
+- every container must then hold steady for `--settle-seconds` (default 60): the same container, no restarts. This is what catches a service with no healthcheck, such as the indexer, that crash-loops under `restart: unless-stopped`, since it reads as running between restarts;
 - `doctor` must not fail a check that passed before;
 - `mailvec status` must succeed.
 
-Otherwise it puts the old pins and commit back and recreates the stack.
+Otherwise it puts the old pins and commit back and recreates the stack from the images already on the host (`up -d --pull never`), so a rollback works when the registry is the thing that failed. A release that was rolled back is not tried again by later runs; a newer patch still is. Once the outcome is verified, the record moves to `.git/mailvec-update/history/`.
+
+**A run that stops part-way.** A run killed during the update (a timeout, a reboot, `kill -9`) leaves the in-progress record behind. The next run sees it and exits 4 instead of reading the half-applied pins as the running release. Roll it back with `ops/mailvec-update.sh --recover`, or, once you have checked the new release by hand, remove `.git/mailvec-update/in-progress`. SIGTERM, SIGINT and SIGHUP do not need this: the script rolls back itself. `--recover` uses the previous images, so don't prune images until it has run.
 
 | Exit | Meaning |
 |---|---|
 | 0 | Nothing to do, or updated and verified |
-| 1 | Error; nothing on the host was changed |
+| 1 | Error before the stack was touched: no container recreated, `.env` and the clone unchanged. Tags may have been fetched, images pulled, and the backup may have run |
+| 2 | Usage |
 | 3 | Report mode: an update would be applied |
-| 4 | Needs a person: a newer minor, a schema change, a dirty clone and so on |
+| 4 | Needs a person: a newer minor, a schema change, a dirty clone, an interrupted run, a release that failed here before and so on |
 | 5 | The update failed its checks and was rolled back |
-| 6 | The rollback did not verify either; act now. The backup and the rollback record are the way back |
+| 6 | The rollback did not verify either; act now. The backup and `.git/mailvec-update/in-progress/record` are the way back |
 
 **Requirements.**
 
@@ -66,7 +72,7 @@ Otherwise it puts the old pins and commit back and recreates the stack.
 - `gh` needs a token to read the attestations. A fine-grained personal access token with read-only access to public repositories and no permissions is enough, because the repository and its attestations are public. It can do nothing else. Tokens expire, and an expired one makes every run exit 1.
 - Set any Compose profiles you use, such as the tunnel, either with `COMPOSE_PROFILES` in `.env` or with `--profile`, so the updater manages every service you run.
 
-**Run it by hand first.** Without `--apply` it only reports, and exits 3 when it would update:
+**Run it by hand first.** Without `--apply` it only reports, and exits 3 when it would update. Do one `--apply` by hand too, while you watch, before trusting the timer: the check compares the image ID each container runs with the pinned image's ID, and a Docker setup where those differ (this has not been tested with the containerd image store) would fail every update and every rollback:
 
 ```sh
 cd /srv/mailvec                          # your Compose directory
@@ -90,13 +96,16 @@ WorkingDirectory=/srv/mailvec
 LoadCredential=gh-token:/etc/mailvec-update/gh-token
 ExecStart=/srv/mailvec/ops/mailvec-update.sh --apply --backup-cmd '<your backup command>'
 TimeoutStartSec=2h
+# On a timeout systemd sends SIGTERM, which makes the script roll back; give
+# that time to finish (wait plus settle) before systemd kills it outright.
+TimeoutStopSec=10min
 
 # /etc/systemd/system/mailvec-update.timer
 [Unit]
 Description=Weekly Mailvec patch update
 
 [Timer]
-OnCalendar=Sun *-*-* 04:00
+OnCalendar=Sun *-*-* 02:30
 RandomizedDelaySec=30m
 Persistent=true
 
