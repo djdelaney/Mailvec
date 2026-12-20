@@ -11,7 +11,7 @@
 # (vec0.so, PDFium/SkiaSharp) are fetched by TARGETARCH inside the build, so
 # a native CI build is equivalent to one on the target host.
 #
-# Three jobs, and only one of them builds:
+# Four jobs, and only one of them builds:
 #
 #   build   — green CI on a push to main (or a manual run on main) builds the
 #             tested commit once per architecture, pushes each image by
@@ -23,6 +23,9 @@
 #             and tags it sha-<short> + :latest. A failure in either
 #             architecture therefore publishes no tag at all; the untagged
 #             digests it leaves are pruned by cleanup.yml.
+#   attest  — signs a SLSA provenance attestation (GitHub's attestation API)
+#             for each tagged index and its two platform manifests, so a host
+#             can check an image was built here, from main, before running it.
 #   promote — a v* tag push builds NOTHING. It finds the sha-<short> image the
 #             merge job already published for the tagged commit and adds the
 #             v* tag to it. A release image is therefore byte-for-byte a build
@@ -225,6 +228,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The multi-platform index digests just tagged, for the attest job.
+    outputs:
+      app_index: ${{ steps.tag.outputs.app_index }}
+      mbsync_index: ${{ steps.tag.outputs.mbsync_index }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -246,6 +253,7 @@ jobs:
       # listing all of them, so cleanup.yml's prune sees every child directly
       # under the tagged root and protects it.
       - name: Tag sha-<short> + latest across both architectures
+        id: tag
         env:
           APP_IMAGE: ghcr.io/${{ github.repository_owner }}/mailvec
           MBSYNC_IMAGE: ghcr.io/${{ github.repository_owner }}/mailvec-mbsync
@@ -263,7 +271,7 @@ jobs:
           done
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           publish() {
-            local image="$1" amd64="$2" arm64="$3"
+            local image="$1" amd64="$2" arm64="$3" key="$4"
             echo "Publishing: ${image}:sha-${SHORT_SHA} + :latest"
             docker buildx imagetools create \
               --tag "${image}:sha-${SHORT_SHA}" --tag "${image}:latest" \
@@ -274,9 +282,84 @@ jobs:
             for want in linux/amd64 linux/arm64; do
               grep -qw "$want" <<<"$platforms" || { echo "::error::${image}:sha-${SHORT_SHA} lacks ${want} (has: ${platforms})" >&2; exit 1; }
             done
+            index="$(docker buildx imagetools inspect "${image}:sha-${SHORT_SHA}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+            [[ "$index" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::could not read the index digest of ${image}:sha-${SHORT_SHA} ('$index')" >&2; exit 1; }
+            echo "${key}=${index}" >> "$GITHUB_OUTPUT"
           }
-          publish "$APP_IMAGE" "$APP_AMD64" "$APP_ARM64"
-          publish "$MBSYNC_IMAGE" "$MBSYNC_AMD64" "$MBSYNC_ARM64"
+          publish "$APP_IMAGE" "$APP_AMD64" "$APP_ARM64" app_index
+          publish "$MBSYNC_IMAGE" "$MBSYNC_AMD64" "$MBSYNC_ARM64" mbsync_index
+
+  # Signs a SLSA build-provenance attestation for what merge just published:
+  # each image's multi-platform index AND its two platform manifests, the
+  # manifests the build job smoke-tested and the ones a host actually runs.
+  # Both are attested because a host pins the index (tag@digest, see
+  # docs/deploy-docker.md) while `promote` re-tags rather than rebuilds: the
+  # platform manifests are content-addressed and reach every v* tag verbatim,
+  # so verifying the platform digest a v* index resolves to holds whatever
+  # promote does to the index itself.
+  #
+  # A SEPARATE job, for the same reason as Knapper's ci.yml attest job: the
+  # OIDC-minting permission never sits beside repository code (build runs the
+  # Dockerfile and the smoke test). This job checks out nothing; it reads the
+  # registry by digest only, so what it signs is exactly what merge reported.
+  #
+  # The attestation is stored with GitHub's attestation API, NOT pushed to
+  # GHCR: a pushed attestation is another untagged manifest, which
+  # ops/ghcr-prune.py would have to learn to keep.
+  #
+  # Verify with --signer-workflow and --source-ref refs/heads/main, never
+  # --source-digest: this workflow runs on workflow_run, whose OIDC claims
+  # name the default branch's head when the run STARTED, which is the built
+  # commit only while nothing else landed on main in between.
+  attest:
+    needs: merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read        # read the manifests being attested
+      id-token: write       # the Sigstore signing certificate
+      attestations: write   # store the attestation on the repository
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: List the published digests
+        env:
+          APP_IMAGE: ghcr.io/${{ github.repository_owner }}/mailvec
+          MBSYNC_IMAGE: ghcr.io/${{ github.repository_owner }}/mailvec-mbsync
+          APP_INDEX: ${{ needs.merge.outputs.app_index }}
+          MBSYNC_INDEX: ${{ needs.merge.outputs.mbsync_index }}
+        run: |
+          set -euo pipefail
+          : > subjects.txt
+          subjects() {
+            local image="$1" index="$2" platforms
+            [[ "$index" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::merge reported no valid index digest for ${image} ('$index')" >&2; exit 1; }
+            echo "${index#sha256:}  ${image}" >> subjects.txt
+            # Platform manifests only; the attestation manifests (platform
+            # unknown/unknown) describe these and are not run.
+            platforms="$(docker buildx imagetools inspect --raw "${image}@${index}" \
+              | jq -r '.manifests[] | select(.platform.os != "unknown" and .platform.architecture != "unknown") | .digest')"
+            if [[ "$(grep -c . <<<"$platforms")" != 2 ]]; then
+              echo "::error::${image}@${index} lists $(grep -c . <<<"$platforms") platform manifests, expected 2" >&2
+              exit 1
+            fi
+            while read -r d; do
+              [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::malformed platform digest '$d'" >&2; exit 1; }
+              echo "${d#sha256:}  ${image}" >> subjects.txt
+            done <<<"$platforms"
+          }
+          subjects "$APP_IMAGE" "$APP_INDEX"
+          subjects "$MBSYNC_IMAGE" "$MBSYNC_INDEX"
+          cat subjects.txt
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: subjects.txt
 
   promote:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

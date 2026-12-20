@@ -59,5 +59,34 @@ class Checkouts(unittest.TestCase):
             self.assertIn("persist-credentials: false", step)
 
 
+class Attestation(unittest.TestCase):
+    """The signing permission lives in a job that runs no repository code."""
+
+    def jobs(self):
+        body = TEXT[TEXT.index("\njobs:\n"):]
+        parts = re.split(r"(?m)^  ([a-z][a-z0-9_-]*):\n", body)
+        return dict(zip(parts[1::2], parts[2::2]))
+
+    def test_only_the_attest_job_can_mint_an_oidc_token(self):
+        jobs = self.jobs()
+        self.assertIn("attest", jobs)
+        self.assertNotRegex(TEXT[:TEXT.index("\njobs:\n")], r"id-token")
+        for name, job in jobs.items():
+            if name == "attest":
+                self.assertIn("id-token: write", job)
+            else:
+                self.assertNotIn("id-token", job, name)
+
+    def test_the_attest_job_checks_out_nothing_and_signs_after_merge(self):
+        job = self.jobs()["attest"]
+        self.assertNotIn("actions/checkout", job)
+        self.assertNotIn("run: ./", job)
+        self.assertIn("needs: merge", job)
+        self.assertIn("actions/attest@", job)
+        # Kept off GHCR: a pushed attestation is an untagged manifest the prune
+        # would have to learn about.
+        self.assertNotIn("push-to-registry: true", job)
+
+
 if __name__ == "__main__":
     unittest.main()
