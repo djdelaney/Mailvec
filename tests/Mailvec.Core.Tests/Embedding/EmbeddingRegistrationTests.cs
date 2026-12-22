@@ -551,10 +551,8 @@ public class EmbeddingRegistrationTests
         // through to the user. Auth errors must still fail fast. Exercised
         // end-to-end through the registration-built pipeline against a real
         // loopback server.
-        var port = new Random().Next(20000, 60000);
-        using var listener = new System.Net.HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
+        var (listener, port) = StartLoopbackListener();
+        using var _ = listener;
 
         var requests = 0;
         var serving = Task.Run(async () =>
@@ -604,18 +602,41 @@ public class EmbeddingRegistrationTests
     // response. Exercised through the real registration against loopback
     // servers, like the parser's RogueServiceTests.
 
+    /// <summary>
+    /// Starts a listener on a free loopback port. HttpListener cannot bind port
+    /// 0, so a port is picked and may already be in use: try another then,
+    /// rather than fail a test over it.
+    /// </summary>
+    private static (System.Net.HttpListener Listener, int Port) StartLoopbackListener()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var port = Random.Shared.Next(20000, 60000);
+            // A new listener each time: one whose Start failed is not reusable.
+            var listener = new System.Net.HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            try
+            {
+                listener.Start();
+                return (listener, port);
+            }
+            catch (System.Net.HttpListenerException) when (attempt < 20)
+            {
+                listener.Close();
+            }
+        }
+    }
+
     /// <summary>A loopback HTTP server answering every request with <paramref name="respond"/>.</summary>
     private sealed class LoopbackServer : IDisposable
     {
-        private readonly System.Net.HttpListener _listener = new();
+        private readonly System.Net.HttpListener _listener;
         public int Port { get; }
         public int Requests;
 
         public LoopbackServer(Func<System.Net.HttpListenerContext, Task> respond)
         {
-            Port = new Random().Next(20000, 60000);
-            _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
-            _listener.Start();
+            (_listener, Port) = StartLoopbackListener();
             _ = Task.Run(async () =>
             {
                 while (_listener.IsListening)

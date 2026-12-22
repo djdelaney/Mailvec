@@ -244,11 +244,11 @@ runtime stage's `apt-get` uses the plain-HTTP Debian archive and fetched
 fine (observed 2026-09-25). That must not change the image the release path
 produces. The unexplored option that needs no Dockerfile edit is to
 override each `FROM` with a local CA-augmented copy through BuildKit's
-`--build-context`. Until someone does that, image changes are verified by
-`publish-images.yml`, which runs only after CI goes green on `main`, so
-Dockerfile changes are unverified before merge. If Docker does become
-usable, starting `dockerd` belongs in the SessionStart hook, not the setup
-script: the environment cache keeps files, not running processes.
+`--build-context`. Until someone does that, open a PR to verify a Dockerfile
+change: `ci.yml`'s `image` job builds both images on amd64 and arm64 and runs
+`ops/image-smoke.sh` against them. If Docker does become usable, starting
+`dockerd` belongs in the SessionStart hook, not the setup script: the
+environment cache keeps files, not running processes.
 
 ## Running as root
 
@@ -306,5 +306,5 @@ sessions.** Development doesn't need it: the test suite builds its own data.
 | Eval runs and `baselines/` | Dev Mac | They measure the frozen real corpus. Numbers from any other corpus aren't comparable. See [local-dev-dataset.md](local-dev-dataset.md). |
 | `ops/install*.sh`, `redeploy.sh`, `stop.sh`, MCPB build and signing | Dev Mac (and refused there while frozen) | launchd and codesign are macOS-only. |
 | `tests/Mailvec.CloudSmoke.Tests` | CI (`cloud-smoke.yml`) | They need a key the test process itself holds (`Auth:Scheme=bearer`), and that doesn't belong in a cloud environment's variables. Setup step 4's API credential is different: the proxy attaches it and no process ever holds it. |
-| Releases (`ops/release.sh`, `v*` tags) | Dev Mac, on explicit approval | Cloud sessions push only to their own working branch. See Releases in `CLAUDE.md`. |
+| Releases (`ops/release.sh`, `v*` tags) | Dev Mac, on explicit approval | Cloud sessions should push only to their own working branch and open a PR. Don't count on the `main` ruleset to enforce that: a session acts on GitHub as the account that started it, so an admin's session can bypass it. See Merging to main and Releases in `CLAUDE.md`. |
 | Deployment, the homelab, `/health` on the live stack | Dev Mac / homelab | Needs the production network and credentials, which cloud sessions don't have and shouldn't be given. |
