@@ -12,10 +12,10 @@
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3"     Version="3.0.5" />
 
     <!-- MIME parsing -->
-    <PackageVersion Include="MimeKit"                           Version="5.0.0" />
+    <PackageVersion Include="MimeKit"                           Version="5.2.0" />
 
     <!-- HTML parsing for HTML-to-text conversion -->
-    <PackageVersion Include="AngleSharp"                        Version="1.10.5" />
+    <PackageVersion Include="AngleSharp"                        Version="1.11.3" />
 
     <!-- Attachment text extraction (PDF + DOCX). Pure-managed; no native deps. -->
     <PackageVersion Include="PdfPig"                            Version="0.1.16" />
@@ -31,7 +31,7 @@
          osx-x64 / linux-x64 / linux-arm64 (the latter via
          SkiaSharp.NativeAssets.Linux.NoDependencies, which needs no system
          fontconfig/freetype — ideal for a headless homelab box). -->
-    <PackageVersion Include="PDFtoImage"                       Version="5.4.0" />
+    <PackageVersion Include="PDFtoImage"                       Version="6.1.0" />
 
     <!-- TIFF decode for the image-OCR pass. SkiaSharp's native build ships no
          TIFF codec, so scanned-document TIFFs (common as email attachments) fail
@@ -52,18 +52,18 @@
     <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Console"          Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Http"                     Version="11.0.1" />
-    <PackageVersion Include="Microsoft.Extensions.Http.Resilience"          Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Http.Resilience"          Version="11.1.0" />
 
     <!-- Serilog: rolling-file logging in-process, replaces a custom rotator. -->
-    <PackageVersion Include="Serilog"                                       Version="4.4.0" />
-    <PackageVersion Include="Serilog.Extensions.Hosting"                    Version="11.0.0" />
-    <PackageVersion Include="Serilog.Sinks.Console"                         Version="6.1.1" />
-    <PackageVersion Include="Serilog.Sinks.File"                            Version="7.0.0" />
-    <PackageVersion Include="Serilog.Settings.Configuration"                Version="11.0.0" />
+    <PackageVersion Include="Serilog"                                       Version="4.4.2" />
+    <PackageVersion Include="Serilog.Extensions.Hosting"                    Version="11.0.1" />
+    <PackageVersion Include="Serilog.Sinks.Console"                         Version="6.1.2" />
+    <PackageVersion Include="Serilog.Sinks.File"                            Version="8.0.0" />
+    <PackageVersion Include="Serilog.Settings.Configuration"                Version="11.0.1" />
 
     <!-- MCP server -->
-    <PackageVersion Include="ModelContextProtocol"              Version="2.4.0" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore"   Version="2.4.0" />
+    <PackageVersion Include="ModelContextProtocol"              Version="2.5.0" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore"   Version="2.5.0" />
     <!-- Cloudflare Access assertion validation at the origin (AccessAuth.cs).
          Rides the same 11.0.x servicing band as the Microsoft.Extensions.*
          cluster — it pulls Microsoft.IdentityModel.* transitively, and that's
@@ -83,31 +83,29 @@
     <PackageVersion Include="Microsoft.Bcl.Cryptography"            Version="11.0.1" />
 
     <!-- CLI -->
-    <PackageVersion Include="System.CommandLine"                Version="3.0.0" />
+    <PackageVersion Include="System.CommandLine"                Version="3.0.1" />
 
     <!-- Testing -->
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing"  Version="11.0.1" />
-    <PackageVersion Include="Microsoft.NET.Test.Sdk"            Version="18.12.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk"            Version="18.13.0" />
     <PackageVersion Include="xunit"                             Version="2.9.3" />
-    <PackageVersion Include="xunit.runner.visualstudio"         Version="4.0.1" />
+    <PackageVersion Include="xunit.runner.visualstudio"         Version="4.0.2" />
     <PackageVersion Include="Shouldly"                          Version="4.3.0" />
     <PackageVersion Include="coverlet.collector"                Version="10.1.1" />
     <!-- Test-only reference: decode rendered PNGs to assert dimensions /
          non-blank / per-region content for the PDF page-image tool. NOT an
          independent pin — CPM means this one version IS the SkiaSharp the
          renderer uses too, so it must stay at or above the floor PDFtoImage
-         declares (5.4.0 asks for [4.150.1, )) and should track what PDFtoImage
+         declares (6.1.0 asks for 4.159.0 or later) and should track what PDFtoImage
          was built against. Bump it with PDFtoImage, not on SkiaSharp's own
          cadence; .github/dependabot.yml ignores it for exactly that reason.
-         The floor is not the ceiling, and the gap is real rather than
-         theoretical: observed 2026-08-22, SkiaSharp 4.151.1 has been out since
-         2026-08-05 and we deliberately stay at 4.150.1, because 4.150.1 is
-         what PDFtoImage 5.4.0 was built against. An outdated-package report
+         The floor is not the ceiling: SkiaSharp releases more often than
+         PDFtoImage does. An outdated-package report
          will keep flagging this pin as behind; that is the invariant holding,
          not a bump anyone forgot. (Careful with wording here: an XML comment
          cannot contain a double hyphen, so the flag name for that report
          can't be written out in this file.) -->
-    <PackageVersion Include="SkiaSharp"                         Version="4.150.1" />
+    <PackageVersion Include="SkiaSharp"                         Version="4.159.0" />
   </ItemGroup>
 
 </Project>

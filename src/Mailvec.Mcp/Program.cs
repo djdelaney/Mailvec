@@ -66,7 +66,7 @@ static async Task RunStdio(string[] args)
     builder.Services
         .AddMcpServer(o => ConfigureServerInfo(o, MarkReadEnabled(builder.Configuration)))
         .WithStdioServerTransport()
-        .WithTools(EnabledTools(builder.Configuration))
+        .WithTools(EnabledTools(builder.Configuration), ToolSurface.SerializerOptions)
         // String-encoded booleans ("true"), coerced against each tool's own
         // schema before binding. A filter, not a JSON converter: a converter
         // strips "type": "boolean" from the advertised schemas. See the class.
@@ -92,7 +92,7 @@ static async Task RunHttp(string[] args)
     builder.Services
         .AddMcpServer(o => ConfigureServerInfo(o, MarkReadEnabled(builder.Configuration)))
         .WithHttpTransport()
-        .WithTools(EnabledTools(builder.Configuration))
+        .WithTools(EnabledTools(builder.Configuration), ToolSurface.SerializerOptions)
         // String-encoded booleans ("true"), coerced against each tool's own
         // schema before binding. A filter, not a JSON converter: a converter
         // strips "type": "boolean" from the advertised schemas. See the class.

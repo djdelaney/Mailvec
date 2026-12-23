@@ -1,4 +1,7 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Mailvec.Mcp.Tools;
+using ModelContextProtocol;
 
 namespace Mailvec.Mcp;
 
@@ -25,6 +28,17 @@ namespace Mailvec.Mcp;
 /// </summary>
 internal static class ToolSurface
 {
+    /// <summary>
+    /// The SDK's options, with null members left out of tool results. That was
+    /// the SDK's own default until 2.4.1, which began writing them. Clients and
+    /// the tool docs read an absent field as "not set", and a page of search
+    /// hits carries many nulls. Both transports must pass this to
+    /// <c>WithTools</c>. No converters here: one makes the schema exporter drop
+    /// parameter types (see <see cref="BooleanArgumentCoercion"/>).
+    /// </summary>
+    internal static readonly JsonSerializerOptions SerializerOptions =
+        new(McpJsonUtilities.DefaultOptions) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
     // The read-only surface every deployment gets.
     internal static readonly IReadOnlyDictionary<string, Type> Core =
         new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase)

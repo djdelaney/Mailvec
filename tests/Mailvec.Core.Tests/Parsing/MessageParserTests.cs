@@ -292,4 +292,21 @@ public class MessageParserTests
             File.Delete(path);
         }
     }
+
+    // MimeKit 5.1 rejects a bare local-part address by default. The message
+    // still parses, so the only symptom is a missing sender or recipient.
+    [Fact]
+    public void An_address_without_a_domain_is_kept()
+    {
+        var bytes = System.Text.Encoding.ASCII.GetBytes(
+            "From: root\r\nTo: admin, alice@example.com\r\nSubject: cron\r\n" +
+            "Message-Id: <bare-address@example.com>\r\n\r\nbody\r\n");
+
+        // The guard against a vacuous test: MimeKit's own default drops it.
+        MimeKit.MimeMessage.Load(new MemoryStream(bytes)).From.Mailboxes.ShouldBeEmpty();
+
+        var parsed = new Mailvec.Parsing.InProcessParser(extractor: null).ParseMessage(bytes, extractAttachmentText: false);
+        parsed.FromAddress.ShouldBe("root");
+        parsed.ToAddresses.Select(a => a.Address).ShouldBe(["admin", "alice@example.com"]);
+    }
 }
