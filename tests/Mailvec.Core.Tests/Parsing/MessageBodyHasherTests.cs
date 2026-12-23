@@ -97,6 +97,9 @@ public class MessageBodyHasherTests
     // which is what mbsync writes, hashes identically under 4.18 and 5.0.
     // Measured against a real mailbox, a minority of messages had shape (b)
     // and none had (a); the bump was taken and those re-index on re-parse.
+    //
+    // MimeKit 5.2 (taken 2026-12-23, from 5.0) moved (a) back to its 4.x
+    // bytes. Measured the same way: no message in a real mailbox changed hash.
 
     /// <summary>
     /// A fixed raw message covering the shapes whose serialization is most
@@ -132,10 +135,11 @@ public class MessageBodyHasherTests
         "JVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoKPDwvTGVuZ3RoIDMgMCBSPj4Kc3RyZWFtCngB\r\n" +
         "--MVBOUND--\r\n";
 
-    // MimeKit 5.0.0. Under 4.x this was 18b826cc…776e, the LF hash below.
-    private const string PinnedCrlfHash = "388f05d5e7b51734256c25454759a59fbc8a280ada9e04ece1d942450f530bef";
+    // MimeKit 5.2.0 and 4.x: the same as the LF hash below. Under 5.0.0 this
+    // was 388f05d5…0bef.
+    private const string PinnedCrlfHash = "18b826cc3860828d824ddbac10cf91b626a8ed5536788630e8256f32c73c776e";
 
-    // MimeKit 4.18 and 5.0.0 agree on this one. It is the shape mbsync writes.
+    // MimeKit 4.18, 5.0.0 and 5.2.0 agree on this one. It is the shape mbsync writes.
     private const string PinnedLfHash = "18b826cc3860828d824ddbac10cf91b626a8ed5536788630e8256f32c73c776e";
 
     // MimeKit 5.0.0. Under 4.x this was also the LF hash above.

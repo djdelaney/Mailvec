@@ -37,6 +37,14 @@ public static class MimeParsing
     {
         var options = ParserOptions.Default.Clone();
         options.MaxHeaderLength = MaxHeaderLength;
+        // MimeKit 5.1 turned this off by default, which silently drops a bare
+        // local-part address ("From: root", ordinary for cron and system mail):
+        // the message still parses, with no sender or a recipient missing. The
+        // property is obsolete and goes away in MimeKit 6, so that upgrade
+        // needs another answer for this mail, not just a deleted line.
+#pragma warning disable CS0618
+        options.AllowAddressesWithoutDomain = true;
+#pragma warning restore CS0618
         return options;
     }
 }

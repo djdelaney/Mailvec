@@ -36,6 +36,11 @@
 # not the full scope: Dependabot also discovered `.config/dotnet-tools.json`
 # on its own, which is why PRs can touch a directory not named here.
 
+# The NuGet updater reads its .NET SDK from the root global.json. Its image
+# carries only a few SDKs, and one that cannot target our TFM fails every
+# restore, finds no packages, and still reports success. See ops/UPGRADING.md,
+# "global.json".
+
 version: 2
 updates:
   - package-ecosystem: "nuget"
@@ -69,7 +74,7 @@ updates:
     ignore:
       # NOT independently upgradable, so it gets `ignore` rather than a group.
       # SkiaSharp must stay at or above the floor PDFtoImage declares
-      # (5.4.0 asks for [4.150.1, )) and is meant to track the version
+      # (6.1.0 asks for 4.159.0 or later) and is meant to track the version
       # PDFtoImage was actually built against; the test-side decoder asserting
       # on rendered PDF pages is the same assembly as the renderer's, so the
       # pin is about matching PDFtoImage, not about SkiaSharp's own releases.

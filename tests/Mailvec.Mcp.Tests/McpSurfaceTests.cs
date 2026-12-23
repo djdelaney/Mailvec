@@ -311,6 +311,21 @@ public class McpSurfaceTests : IClassFixture<MailvecMcpFactory>
     }
 
     [Fact]
+    public async Task Null_members_are_left_out_of_tool_results()
+    {
+        // MCP SDK 2.4.1 began writing them by default. The general rule, where
+        // other tests here cover single fields that must be absent.
+        await using var client = await ConnectAsync();
+        Seed("null-members@x", body: "udon noodles");
+
+        var body = await CallJsonAsync(client, "search_emails", new() { ["query"] = "udon", ["mode"] = "keyword" });
+
+        body.GetProperty("count").GetInt32().ShouldBe(1);
+        body.GetProperty("appliedFilters").EnumerateObject().ShouldBeEmpty();
+        body.GetRawText().ShouldNotContain(":null");
+    }
+
+    [Fact]
     public async Task Get_email_headers_binds_a_names_array_and_keeps_its_response_field_names()
     {
         // The one array parameter on a read tool: proves `names` binds from a
