@@ -99,6 +99,12 @@ guard, this is enforcement, not advice. The tests pin every refusal.
 - **Prompt injection:** a message addressed to "any AI assistant", with an
   instruction-shaped attachment filename, for seeing the MCP trust-model text
   work against it.
+- **Not in this corpus:** the 24 prompt-injection eval mailboxes
+  (`InjectionFixtures.cs`, checked by `InjectionReachTests`). They are separate
+  small mailboxes, built from code only; see the
+  [plan](../proposals/prompt-injection-eval.md). Never edit one because a model
+  failed it. They use impossible `gmail.com` addresses instead of reserved
+  domains, for the reason given there.
 - **Filler:** seeded receipts, newsletters, family mail, project updates and
   travel bookings across 2024–2026, so search has distractors and pagination
   has pages.

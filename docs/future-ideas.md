@@ -34,8 +34,8 @@ What closing it would actually take — closer in shape to the `baselines/` eval
 harness than to a unit test:
 
 - **Hostile fixtures across every channel the framing claims to cover**: plain
-  text body, hidden HTML (the `font-size:0` / preheader tricks `HtmlToText`
-  already strips for other reasons), an attachment filename, extracted PDF text,
+  text body, hidden HTML (`font-size:0`, which `HtmlToText` deliberately keeps;
+  `display:none` it already strips), an attachment filename, extracted PDF text,
   and OCR'd text rendered *into* a page image. The last is the interesting one —
   it's the only channel where the payload never exists as text anywhere in the
   pipeline, so nothing upstream could filter it even in principle.
@@ -61,8 +61,10 @@ routinely used alongside connectors that can send or post.
 **The first trigger fired on 2026-10-24**, when the optional `mark_read` tool
 landed (see [security.md](security.md#optional-mark-read)). A successful
 injection can now hide mail in the allowed folders by marking it read. This item
-is no longer deferred by its own rule; it is waiting to be scheduled. A fixture
-set should include a message that asks the agent to mark *other* mail read.
+is no longer deferred by its own rule. The plan is
+[proposals/prompt-injection-eval.md](proposals/prompt-injection-eval.md). Its
+fixtures exist, including mail that asks the agent to mark *other* mail read,
+but no model has been run against them, so the framing is still unmeasured.
 
 ## A GUI, if one is ever wanted again
 

@@ -7,10 +7,17 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Shouldly" />
     <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+
+  <!-- InjectionReachTests runs the real MCP server in process. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
   <ItemGroup>
@@ -21,6 +28,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\tools\Mailvec.DevCorpus\Mailvec.DevCorpus.csproj" />
     <ProjectReference Include="..\..\src\Mailvec.Indexer\Mailvec.Indexer.csproj" />
+    <ProjectReference Include="..\..\src\Mailvec.Mcp\Mailvec.Mcp.csproj" />
   </ItemGroup>
 
 </Project>

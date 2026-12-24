@@ -32,21 +32,27 @@ public class IndexedCorpus : IDisposable
         Root = CorpusWriter.Write(Path.Combine(temp, "corpus"), options, sharedConfigPath: TempDir.NoSharedConfig);
         Corpus = CorpusWriter.Build(options);
 
-        Connections = new ConnectionFactory(Microsoft.Extensions.Options.Options.Create(new ArchiveOptions
-        {
-            DatabasePath = Path.Combine(Root, "state", "archive.sqlite"),
-        }));
-        new SchemaMigrator(Connections, NullLogger<SchemaMigrator>.Instance).EnsureUpToDate();
-
-        Scanner = new MaildirScanner(
-            Microsoft.Extensions.Options.Options.Create(new IngestOptions { MaildirRoot = Path.Combine(Root, "Mail") }),
-            new InProcessParser(new AttachmentTextExtractor(new IndexerOptions().AttachmentMaxBytes, NullLogger<AttachmentTextExtractor>.Instance)),
-            new MessageRepository(Connections),
-            new ChunkRepository(Connections),
-            new SyncStateRepository(Connections),
-            Connections,
-            NullLogger<MaildirScanner>.Instance);
+        (Connections, Scanner) = Open(Root);
         Scan = Scanner.ScanAll();
+    }
+
+    /// <summary>A migrated database in <c>state/</c> and the production scanner over <c>Mail/</c>.</summary>
+    internal static (ConnectionFactory Connections, MaildirScanner Scanner) Open(string root)
+    {
+        var connections = new ConnectionFactory(Microsoft.Extensions.Options.Options.Create(new ArchiveOptions
+        {
+            DatabasePath = Path.Combine(root, "state", "archive.sqlite"),
+        }));
+        new SchemaMigrator(connections, NullLogger<SchemaMigrator>.Instance).EnsureUpToDate();
+
+        return (connections, new MaildirScanner(
+            Microsoft.Extensions.Options.Options.Create(new IngestOptions { MaildirRoot = Path.Combine(root, "Mail") }),
+            new InProcessParser(new AttachmentTextExtractor(new IndexerOptions().AttachmentMaxBytes, NullLogger<AttachmentTextExtractor>.Instance)),
+            new MessageRepository(connections),
+            new ChunkRepository(connections),
+            new SyncStateRepository(connections),
+            connections,
+            NullLogger<MaildirScanner>.Instance));
     }
 
     public T Query<T>(string sql, Func<SqliteDataReader, T> read, params (string Name, object? Value)[] args)
