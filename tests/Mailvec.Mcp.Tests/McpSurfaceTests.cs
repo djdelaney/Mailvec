@@ -507,6 +507,29 @@ public class McpSurfaceTests : IClassFixture<MailvecMcpFactory>
         hit.TryGetProperty("webmailLink", out _).ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData("search_emails")]
+    [InlineData("get_email")]
+    [InlineData("get_thread")]
+    public async Task With_no_account_the_link_is_omitted_and_the_description_says_so(string toolName)
+    {
+        // The two halves have to agree. The descriptions used to say "skip the
+        // link when webmailLink is null", but a null is never sent, and models
+        // filled the gap with [subject](#).
+        await using var client = await ConnectAsync();
+        Seed("link-guidance@x", body: "okonomiyaki");
+
+        var body = await CallJsonAsync(client, toolName, toolName == "search_emails"
+            ? new() { ["query"] = "okonomiyaki", ["mode"] = "keyword" }
+            : new() { ["messageId"] = "link-guidance@x" });
+
+        body.GetRawText().ShouldContain("link-guidance@x");
+        body.GetRawText().ShouldNotContain("webmailLink");
+        var tool = (await client.ListToolsAsync()).Single(t => t.Name == toolName);
+        tool.Description.ShouldContain("has no `webmailLink` field");
+        tool.Description.ShouldNotContain("`webmailLink` is null");
+    }
+
     [Fact]
     public async Task Disabled_tool_is_absent_from_tools_list()
     {
