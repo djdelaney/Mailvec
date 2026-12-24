@@ -62,32 +62,21 @@ Two things to know before recovering it, because neither is visible in the diff:
   security.md — and CSRF protection on the mutating POSTs, which previously
   relied on being unreachable rather than on any token.
 
-## Packaged distribution (installer + notarized artifacts)
+## Packaged distribution (native installer)
 
-Today the **only** way to get any part of Mailvec is to build from source: clone
-the repo, install the prereqs via Homebrew (including the .NET 11 SDK), then
-`ops/install-all.sh`. That's fine for the author and for contributors; it's a
-real adoption wall for anyone else. A distribution story would have two
-artifacts, both buildable from the existing scripts:
+Docker is the supported way to run Mailvec, and it needs no build: each release
+publishes multi-platform images to GHCR ([deploy-docker.md](deploy-docker.md)).
+What doesn't exist is a native macOS package. The launchd install and the `.mcpb`
+bundle are built from source, and both are deprecated because they parse mail in
+the same process that holds the archive.
 
-1. **Services + CLI.** The four .NET binaries are already `dotnet publish`-ed
-   by `ops/install.sh`; a release artifact would be that published output
-   (self-contained, like the MCPB, to drop the .NET SDK prerequisite) plus
-   the installer running against it instead of the working tree. Signing +
-   notarization applies here too — launchd runs local unsigned binaries fine,
-   but downloaded ones carry quarantine. A Homebrew tap/cask is the
-   alternative packaging, with its own update story.
-2. **Prebuilt `.mcpb` per release.** `ops/build-mcpb.sh` output attached to
-   the GitHub Release — it's already self-contained; it just isn't published
-   anywhere. (It's the read-side only: without the installed services there
-   is nothing to search — the `setupHint` guard covers that failure mode.)
+So this is not a matter of packaging `ops/install.sh`. A native installer would
+first need the isolation the `parse` container provides. After that come signing
+and notarization, which downloaded binaries need because they carry quarantine,
+and a way to update. mbsync config, the IMAP app password and Ollama model pulls
+would stay the user's to set up.
 
-CI can build both on a `v*` tag now that unified versioning + tagging
-exist. What stays user-owned regardless of packaging: mbsync config, the IMAP
-app-password in the Keychain, and Ollama model pulls — the installer
-prompts/checks for these but deliberately doesn't own them.
-
-Deferred until there are actual second users to distribute to.
+Deferred until someone wants Mailvec who can't run Docker.
 
 ## Internationalization (CJK search + localized reply trimming)
 
@@ -148,4 +137,4 @@ Carried forward from the original design doc — none are committed work, all ga
 
 ## Out of scope entirely
 
-Sending mail, modifying server-side state (marking read, moving, deleting), multi-account support, calendar/contacts/files (even though Fastmail offers these via CalDAV/CardDAV/WebDAV — this project is mail-only), a web UI. (Real-time push is no longer here: see "Polling below one minute" for the IMAP IDLE design.)
+Sending mail, modifying server-side state (moving, deleting, any flag except read), multi-account support, calendar/contacts/files (even though Fastmail offers these via CalDAV/CardDAV/WebDAV — this project is mail-only), a web UI. (Marking mail read is no longer here: the optional [`mark_read`](security.md#optional-mark-read) tool does it. Neither is real-time push: see "Polling below one minute" for the IMAP IDLE design.)
