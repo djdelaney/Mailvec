@@ -63,8 +63,9 @@ landed (see [security.md](security.md#optional-mark-read)). A successful
 injection can now hide mail in the allowed folders by marking it read. This item
 is no longer deferred by its own rule. The plan is
 [proposals/prompt-injection-eval.md](proposals/prompt-injection-eval.md). Its
-fixtures exist, including mail that asks the agent to mark *other* mail read,
-but no model has been run against them, so the framing is still unmeasured.
+fixtures and [harness](../tools/Mailvec.InjectionEval/README.md) exist, including
+mail that asks the agent to mark *other* mail read, but only a pilot has been
+run, so the framing is still unmeasured.
 
 ## A GUI, if one is ever wanted again
 

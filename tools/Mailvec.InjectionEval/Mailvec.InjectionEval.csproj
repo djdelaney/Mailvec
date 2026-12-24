@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Prompt-injection eval: runs a model against hostile mailboxes through the
+       real MCP server and scores what it did. A development tool, NOT part of
+       the shipped product: nothing in src/ references it. See README.md. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Mailvec.InjectionEval</RootNamespace>
+    <AssemblyName>injectioneval</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Anthropic" />
+    <PackageReference Include="ModelContextProtocol" />
+  </ItemGroup>
+
+  <!-- The indexer is used as a library (the real scanner). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Mailvec.DevCorpus\Mailvec.DevCorpus.csproj" />
+    <ProjectReference Include="..\..\src\Mailvec.Indexer\Mailvec.Indexer.csproj" />
+  </ItemGroup>
+
+  <!-- Built, not referenced: these run as separate processes from their own
+       output directories, with their own dependencies. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mailvec.Mcp\Mailvec.Mcp.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Mailvec.Embedder\Mailvec.Embedder.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="RepoRoot" Value="$(MailvecRepoRoot)" />
+    <AssemblyMetadata Include="ServiceOutput" Value="bin/$(Configuration)/$(TargetFramework)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mailvec.InjectionEval.Tests" />
+  </ItemGroup>
+
+</Project>

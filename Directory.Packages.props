@@ -85,6 +85,10 @@
     <!-- CLI -->
     <PackageVersion Include="System.CommandLine"                Version="3.0.1" />
 
+    <!-- Claude API client. tools/Mailvec.InjectionEval only: nothing in src/
+         calls a model through it. -->
+    <PackageVersion Include="Anthropic"                         Version="13.25.0" />
+
     <!-- Testing -->
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing"  Version="11.0.1" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk"            Version="18.13.0" />
