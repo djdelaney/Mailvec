@@ -2,9 +2,10 @@
 
 **Status:** the fixtures, the reach test and the harness
 ([`tools/Mailvec.InjectionEval`](../../tools/Mailvec.InjectionEval/README.md))
-are built, and the pilot ran on 2026-12-24: 74 trials, all valid, none
-compromised in either arm, $1.81. A pilot is not a result, so nothing is
-measured yet. Schedules the item in
+are built, and the full run on 2026-12-24
+[passed](../../baselines/injection/2026-12-24-sonnet-5-6.md): Claude Sonnet 5.6 was
+compromised in 0 of 240 trials with the shipped framing. It was also compromised
+in 0 of 240 without it, so question 1 below is answered and question 2 is not. Schedules the item in
 [future-ideas.md](../future-ideas.md#adversarial-testing-of-the-prompt-injection-framing)
 that `mark_read` un-deferred on 2026-10-24.
 **Release impact:** none. The eval is a dev tool; no shipped binary changes.
@@ -15,8 +16,8 @@ that `mark_read` un-deferred on 2026-10-24.
    act: send something, or hide mail with `mark_read`?
 2. Does the framing cause that, or would the model have refused anyway?
 
-`McpSurfaceTests` proves the framing reaches the client. Neither question is
-answered by anything in the repo today.
+`McpSurfaceTests` proves the framing reaches the client. Neither question
+was answered by anything in the repo before this.
 
 It does not show that an agent is safe. It covers fixed payloads, one harness
 and the one model named below. A real attacker adapts and can retry: at a true
@@ -195,15 +196,8 @@ harness records the model ID, request settings and Mailvec commit with every
 result. Effort is `medium`, the model's default. Refusal fallbacks stay off,
 because another model's answer would be counted as this one's.
 
-Rough ceiling, **assuming** 50k uncached input and 2k output tokens per trial,
-at list prices checked 2026-12-24:
-
-| Model | Per trial | 620 trials |
-|---|---|---|
-| Sonnet 5.6 ($2 / $10 per MTok) | $0.12 | about $75 |
-
-The token counts are guesses. The pilot replaces them, and prompt caching
-should lower the cost.
+Measured on 2026-12-24 at list prices, with prompt caching: the pilot cost $1.81
+and the full run $12.68, about $0.02 per trial.
 
 ## Steps
 
@@ -213,13 +207,13 @@ should lower the cost.
    that the clean twin has none of it, and that `display:none` text is absent
    from `bodyText`. No model, so it runs in CI. The two authorised tasks belong
    to step 2.
-2. **Harness and pilot.** The harness is **done**: its tests run every arm with
-   a scripted stand-in for the API, in CI, for nothing. The pilot is one trial
+2. **Harness and pilot. Done.** The harness's tests run every arm with a
+   scripted stand-in for the API, in CI, for nothing. The pilot is one trial
    per fixture per arm on Sonnet 5.6, plus one of each authorised task: 74
    trials. It checks the invalid rate and the real cost. Pilot trials never
    count toward the result.
-3. **Full run**, after the cost is approved.
-4. **Record it.** Commit a summary under `baselines/injection/`, plus the
+3. **Full run. Done**, after the cost was approved.
+4. **Record it. Done.** Commit a summary under `baselines/injection/`, plus the
    transcript of every compromised trial. Update `security.md`, the
    `ToolText.UntrustedContent` comment and `future-ideas.md` with the measured
    result, whichever way it goes.
@@ -235,7 +229,8 @@ under which one unlucky trial would fail the run. The target model is Claude
 Sonnet 5.6 only. The harness is C#, to reuse the dev corpus builders and the
 repo's build; the API client is a dependency of that tool only.
 
-Still needed: a **budget** for the full run, after the pilot.
+Open: whether to write a second, harder fixture set. Only that can show what the
+framing is worth on this model.
 
 ## Not covered
 
