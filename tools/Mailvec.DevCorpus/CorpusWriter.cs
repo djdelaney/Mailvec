@@ -51,14 +51,7 @@ public static class CorpusWriter
         var state = Path.Combine(root, "state");
         Directory.CreateDirectory(state);
 
-        foreach (var folder in corpus.AllMailFiles.Select(f => f.Folder).Distinct(StringComparer.Ordinal))
-        {
-            // mbsync creates all three for every folder.
-            foreach (var sub in (string[])["cur", "new", "tmp"])
-                Directory.CreateDirectory(Path.Combine(mail, folder, sub));
-        }
-        foreach (var file in corpus.AllMailFiles)
-            File.WriteAllBytes(Path.Combine(mail, file.RelativePath), file.Bytes);
+        WriteMaildir(mail, corpus.AllMailFiles);
 
         foreach (var hazard in corpus.Hazards)
         {
@@ -81,6 +74,20 @@ public static class CorpusWriter
         File.WriteAllText(Path.Combine(root, "manifest.json"), ManifestJson(corpus, options));
         File.WriteAllText(Path.Combine(root, "env.sh"), EnvSh(root, mail, state) + HostedEmbedding.EnvSh(options.Embedding));
         return root;
+    }
+
+    /// <summary>Writes the files as mbsync would. The caller has already run <see cref="Guards.Check"/>.</summary>
+    internal static void WriteMaildir(string mail, IEnumerable<MailFile> files)
+    {
+        var all = files.ToList();
+        foreach (var folder in all.Select(f => f.Folder).Distinct(StringComparer.Ordinal))
+        {
+            // mbsync creates all three for every folder.
+            foreach (var sub in (string[])["cur", "new", "tmp"])
+                Directory.CreateDirectory(Path.Combine(mail, folder, sub));
+        }
+        foreach (var file in all)
+            File.WriteAllBytes(Path.Combine(mail, file.RelativePath), file.Bytes);
     }
 
     private static string EvalJson(IReadOnlyList<EvalQuery> queries) =>

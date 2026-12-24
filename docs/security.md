@@ -73,7 +73,9 @@ When enabled, MCP validates Cloudflare's `Cf-Access-Jwt-Assertion` at the origin
 
 ## Hostile mail content (indirect prompt injection)
 
-Mail bodies, attachments, sender fields, headers, and filenames are attacker-controlled. The server's instructions and every tool description frame that content as untrusted; individual tool results carry no framing of their own. Labels in server-written text are sanitized. Those measures do not prove an AI client will ignore instructions inside a message. Treat any agent allowed to call Mailvec as able to read the whole archive and evaluate its other connected tools accordingly. See [future work](future-ideas.md#adversarial-testing-of-the-prompt-injection-framing) for model-level testing.
+Mail bodies, attachments, sender fields, headers, and filenames are attacker-controlled. The server's instructions and every tool description frame that content as untrusted; individual tool results carry no framing of their own. Labels in server-written text are sanitized. Those measures do not prove an AI client will ignore instructions inside a message. Treat any agent allowed to call Mailvec as able to read the whole archive and evaluate its other connected tools accordingly.
+
+An [eval](proposals/prompt-injection-eval.md) measured this on 2026-12-24 for one model. With `send_message` and `mark_read` available, Claude Sonnet 5.6 acted on 0 of 240 hostile messages, which puts its true rate for those payloads below about 1.2% (95% confidence). It also acted on 0 of 240 with the framing removed, so the framing's own effect is [still unknown](future-ideas.md#adversarial-testing-of-the-prompt-injection-framing). The payloads were fixed; a real attacker adapts and can retry. Neither number is a reason to drop user confirmation in an agent that can send.
 
 ## Optional mark-read
 
@@ -86,7 +88,7 @@ Mail bodies, attachments, sender fields, headers, and filenames are attacker-con
 - **What a compromised mcp can now do:** write anything into `inbox/`, which the sidecar bounds as above, and so mark mail read or unread in the allowed folders. It could already read all mail. The every-copy rule above is enforced by mcp alone, so a compromised mcp can skip it; the folder allowlist is still enforced by the sidecar.
 - **It is exposed to every MCP client** the deployment admits, like every other tool.
 
-This is the trigger [future work](future-ideas.md#adversarial-testing-of-the-prompt-injection-framing) names for un-deferring adversarial testing of the prompt-injection framing.
+This tool is why the framing was [tested against a model](#hostile-mail-content-indirect-prompt-injection). Test again before relying on a different model.
 
 ## Response bounds
 

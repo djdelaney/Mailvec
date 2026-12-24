@@ -11,6 +11,7 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/Mailvec.DevCorpus/Mailvec.DevCorpus.csproj" />
+    <Project Path="tools/Mailvec.InjectionEval/Mailvec.InjectionEval.csproj" />
     <Project Path="tools/Mailvec.OcrBench/Mailvec.OcrBench.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -19,6 +20,7 @@
     <Project Path="tests/Mailvec.DevCorpus.Tests/Mailvec.DevCorpus.Tests.csproj" />
     <Project Path="tests/Mailvec.Embedder.Tests/Mailvec.Embedder.Tests.csproj" />
     <Project Path="tests/Mailvec.Indexer.Tests/Mailvec.Indexer.Tests.csproj" />
+    <Project Path="tests/Mailvec.InjectionEval.Tests/Mailvec.InjectionEval.Tests.csproj" />
     <Project Path="tests/Mailvec.Mcp.Tests/Mailvec.Mcp.Tests.csproj" />
     <Project Path="tests/Mailvec.Parse.Tests/Mailvec.Parse.Tests.csproj" />
   </Folder>

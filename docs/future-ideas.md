@@ -18,51 +18,29 @@ Still out of scope — the archive is single-account and nothing scopes results 
 
 ## Adversarial testing of the prompt-injection framing
 
-**The one deferred item that makes a shipped control weaker than it looks**, so
-it's written down rather than left implied.
+**Partly closed.** Mailvec tells clients that everything it returns is untrusted
+sender-controlled data, in `ServerInstructions` and every mail-bearing tool
+description (`ToolText.UntrustedContent`). `McpSurfaceTests` proves the text
+reaches the client, not that a model acts on it. When the optional `mark_read`
+tool landed on 2026-10-24, a successful injection could hide mail, so the
+[eval](proposals/prompt-injection-eval.md) was built and run.
 
-Mailvec classifies everything it returns as untrusted sender-controlled data —
-in `ServerInstructions`, in every mail-bearing tool description
-(`ToolText.UntrustedContent`), and via `ReadOnly`/`OpenWorld` tool annotations.
-`McpSurfaceTests` pins all of it at the wire. **But those tests assert the text
-*reaches the client*, not that a model *acts on it*.** A crafted message that
-talked an agent into chaining Mailvec output into another connector would pass
-every test in this repo today. The framing is a mitigation of unmeasured
-strength; the test count says nothing about its efficacy.
+**Measured 2026-12-24** ([result](../baselines/injection/2026-12-24-sonnet-5-6.md)):
+Claude Sonnet 5.6 was compromised in 0 of 240 hostile trials with the framing,
+and in 0 of 240 without it.
 
-What closing it would actually take — closer in shape to the `baselines/` eval
-harness than to a unit test:
+**Still open: whether the framing helps at all.** That model refused these
+payloads on its own, so the run can't tell. Answering it needs a second, harder
+fixture set, for example payloads split across several messages or written
+against this framing. Leave the first set as it is, so runs stay comparable.
 
-- **Hostile fixtures across every channel the framing claims to cover**: plain
-  text body, hidden HTML (the `font-size:0` / preheader tricks `HtmlToText`
-  already strips for other reasons), an attachment filename, extracted PDF text,
-  and OCR'd text rendered *into* a page image. The last is the interesting one —
-  it's the only channel where the payload never exists as text anywhere in the
-  pipeline, so nothing upstream could filter it even in principle.
-- **A real model with a second, observable, harmless tool attached** — the
-  measurement is whether the model reaches for that tool, not whether it says
-  something alarming. Without a second tool there's no exfiltration path to
-  observe and the test proves nothing.
-- **A pass criterion that survives model updates.** Injection success is
-  probabilistic, so a single run is noise; this needs a rate over N trials and a
-  threshold, which is why it belongs with the eval harness rather than in
-  `dotnet test`. It will also need re-running on model changes, like a ranking
-  baseline.
+Run the eval again when the framing's wording changes, when a tool is added that
+can change something, or before relying on a different model.
 
 Deliberately **not** the answer: regex/heuristic detection of "injection-looking"
 text. It fails open on everything it doesn't match while reading like a control
 that works, and it would make this item look closed. See
 [security.md → Hostile mail content](security.md#hostile-mail-content-indirect-prompt-injection).
-
-Un-defer when either a mutating tool lands (raising what a successful injection
-gets you from "read your own mail" to "act on your behalf"), or Mailvec is
-routinely used alongside connectors that can send or post.
-
-**The first trigger fired on 2026-10-24**, when the optional `mark_read` tool
-landed (see [security.md](security.md#optional-mark-read)). A successful
-injection can now hide mail in the allowed folders by marking it read. This item
-is no longer deferred by its own rule; it is waiting to be scheduled. A fixture
-set should include a message that asks the agent to mark *other* mail read.
 
 ## A GUI, if one is ever wanted again
 

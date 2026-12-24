@@ -75,3 +75,9 @@ curate a small query set of your own (`mailvec eval-add`), capture your own
 baseline before the change, and compare against *that* — a few minutes of
 `mailvec eval --json`, and the only way to detect a quality regression
 introduced by a change you didn't think affected ranking.
+
+## Prompt-injection runs
+
+`injection/` holds the summaries of full
+[prompt-injection eval](../tools/Mailvec.InjectionEval/README.md) runs, one per
+model and date. They have nothing to do with ranking.

@@ -61,11 +61,13 @@ updates:
       - "/tests/Mailvec.DevCorpus.Tests"
       - "/tests/Mailvec.Embedder.Tests"
       - "/tests/Mailvec.Indexer.Tests"
+      - "/tests/Mailvec.InjectionEval.Tests"
       - "/tests/Mailvec.Mcp.Tests"
       - "/tests/Mailvec.Parse.Tests"
-      # A benchmarking tool, not shipped — but it restores packages from this
+      # Development tools, not shipped — but they restore packages from this
       # same Directory.Packages.props, so an advisory against one of them
       # should still produce a PR.
+      - "/tools/Mailvec.InjectionEval"
       - "/tools/Mailvec.OcrBench"
     schedule:
       interval: "weekly"
