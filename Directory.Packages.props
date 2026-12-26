@@ -15,7 +15,7 @@
     <PackageVersion Include="MimeKit"                           Version="5.2.0" />
 
     <!-- HTML parsing for HTML-to-text conversion -->
-    <PackageVersion Include="AngleSharp"                        Version="1.11.3" />
+    <PackageVersion Include="AngleSharp"                        Version="1.11.4" />
 
     <!-- Attachment text extraction (PDF + DOCX). Pure-managed; no native deps. -->
     <PackageVersion Include="PdfPig"                            Version="0.1.16" />
