@@ -39,6 +39,24 @@ public class HtmlToTextHostileInputTests
         text.ShouldContain("after");
     }
 
+    [Theory]
+    [InlineData("", "<pre>", "")]
+    [InlineData("", "<listing>", "")]
+    [InlineData("", "</>", "")]
+    [InlineData("<!--", "--!", "-->")]
+    public void Repeated_markup_does_not_overflow_the_stack_inside_the_parser(string open, string repeated, string close)
+    {
+        // AngleSharp itself recursed once per repetition of these until 1.11.4,
+        // before our depth cap is ever consulted. The markup follows the visible
+        // text because everything nested past the cap is dropped.
+        var html = "<p>visible text survives</p>" + open
+                 + string.Concat(Enumerable.Repeat(repeated, 100_000)) + close;
+
+        var text = HtmlToText.Convert(html);
+
+        text.ShouldContain("visible text survives");
+    }
+
     [Fact]
     public void Content_within_the_depth_cap_is_preserved()
     {

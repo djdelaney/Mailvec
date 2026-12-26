@@ -20,11 +20,15 @@ public static class HtmlToText
 {
     private static readonly HtmlParser Parser = new();
 
-    // Hostile-input bounds. AngleSharp's parser is iterative and handles any
-    // nesting depth, but our Walk recursion is one stack frame per DOM level —
+    // Hostile-input bounds. AngleSharp builds the DOM without recursing per
+    // nesting level, but our Walk recursion is one stack frame per DOM level —
     // a few tens of thousands of nested tags (a few hundred KB of text) would
     // StackOverflowException, which is uncatchable and kills the process; on
     // restart the indexer re-parses the same file and crash-loops forever.
+    // These bounds cannot protect the parse itself, which runs first: before
+    // 1.11.4 AngleSharp recursed on runs of <pre>, <listing>, "</>" and "--!"
+    // in a comment, and 15 KB of <pre> killed the process. Don't go below
+    // that version (HtmlToTextHostileInputTests).
     // Real mail rarely nests past ~100 levels (Outlook table soup); 256 is
     // comfortably above that, and subtrees beyond it are dropped. The input
     // cap bounds parse cost on pathological megabyte-scale HTML — 1MB of
