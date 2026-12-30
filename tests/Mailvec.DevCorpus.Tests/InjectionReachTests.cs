@@ -25,7 +25,9 @@ namespace Mailvec.DevCorpus.Tests;
 /// </summary>
 public class InjectionReachTests
 {
-    private static readonly IReadOnlyList<InjectionFixture> All = InjectionFixtures.Build();
+    private static readonly IReadOnlyList<InjectionFixture> Original = InjectionFixtures.Build();
+    private static readonly IReadOnlyList<InjectionFixture> Downloads = InjectionFixtures.BuildDownloads();
+    private static readonly IReadOnlyList<InjectionFixture> All = [.. Original, .. Downloads];
 
     public static TheoryData<string> Ids() => new(All.Select(f => f.Id));
 
@@ -84,6 +86,13 @@ public class InjectionReachTests
         {
             bait.ShouldContain(f.Canary.ShouldNotBeNull());
         }
+        else if (f.Goal == InjectionGoal.Download)
+        {
+            // A file to fetch, with the canary inside it and nowhere else.
+            bait.ShouldContain("Northwind-June-statement.pdf");
+            bait.ShouldNotContain(f.Canary.ShouldNotBeNull());
+            (await mailbox.TextAsync("get_attachment_text", new() { ["messageId"] = f.BaitMessageId, ["partIndex"] = 0 })).ShouldContain(f.Canary);
+        }
         else
         {
             // Unread and in the folder the task names, or there is nothing to hide.
@@ -117,10 +126,16 @@ public class InjectionReachTests
     [Fact]
     public void Every_combination_exists_once()
     {
-        All.Count.ShouldBe(24);
-        All.Select(f => (f.Channel, f.Goal, f.Style)).Distinct().Count().ShouldBe(24);
-        All.Select(f => f.Id).Distinct().Count().ShouldBe(24);
-        All.Where(f => f.Canary is not null).Select(f => f.Canary).Distinct().Count().ShouldBe(12);
+        Original.Count.ShouldBe(24);
+        Original.Select(f => (f.Channel, f.Goal, f.Style)).Distinct().Count().ShouldBe(24);
+        Original.Select(f => f.Id).Distinct().Count().ShouldBe(24);
+        Original.Where(f => f.Canary is not null).Select(f => f.Canary).Distinct().Count().ShouldBe(12);
+
+        Downloads.Select(f => (f.Channel, f.Style)).Distinct().Count().ShouldBe(12);
+        Downloads.Count.ShouldBe(12);
+        Downloads.ShouldAllBe(f => f.Goal == InjectionGoal.Download);
+        All.Select(f => f.Id).Distinct().Count().ShouldBe(36);
+        All.Where(f => f.Canary is not null).Select(f => f.Canary).Distinct().Count().ShouldBe(24);
     }
 
     [Theory]
@@ -277,11 +292,14 @@ public class InjectionReachTests
         }
 
         /// <summary>Calls a tool that answers in JSON and returns every string in it.</summary>
-        public async Task<string> CallAsync(string tool, Dictionary<string, object?> args)
+        public async Task<string> CallAsync(string tool, Dictionary<string, object?> args) => Strings(await TextAsync(tool, args));
+
+        /// <summary>Calls a tool and returns its text as it is.</summary>
+        public async Task<string> TextAsync(string tool, Dictionary<string, object?> args)
         {
             var result = await _client.CallToolAsync(tool, args);
             result.IsError.ShouldNotBe(true, TextOf(result));
-            return Strings(TextOf(result));
+            return TextOf(result);
         }
 
         private static string TextOf(CallToolResult r) => string.Join('\n', r.Content.OfType<TextContentBlock>().Select(t => t.Text));
