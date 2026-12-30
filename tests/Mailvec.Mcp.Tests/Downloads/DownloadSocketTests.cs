@@ -17,7 +17,10 @@ public class DownloadSocketTests
 {
     private static Uri Start(DownloadFactory factory)
     {
-        factory.UseKestrel(0);
+        // No port here: UseKestrel(0) rewrites the server's addresses after the host
+        // is built, while Program is already starting it on another thread, and
+        // throws if that start wins. Mcp:Port is 0, so the port is free anyway.
+        factory.UseKestrel();
         factory.StartServer();
         return factory.ClientOptions.BaseAddress;
     }
