@@ -403,6 +403,10 @@ The whole stack moves from .NET 10 to .NET 11: the target framework, the `Micros
 - Also since v0.13.1: cloudflared 2026.11.0 in `compose.yml`, which includes the upstream Access fix VULN-170057.
 - A runtime move with no tool-surface or schema change, released as a minor bump (0.13.1 → 0.14.0) so the tag name flags it.
 
+## 🔜 Attachment downloads (built 2026-12-30, unreleased)
+
+An agent with a shell can save an attachment's original file. A new optional tool, `create_attachment_download`, returns a single-use grant, and `GET /download/{grant}` serves the bytes, so they never pass through the model. Off by default. Enabling it behind Cloudflare needs `Mcp:Access` and a Bypass rule on `/download`. New tool, route and settings, so a minor bump. Design: [`docs/proposals/attachment-downloads.md`](docs/proposals/attachment-downloads.md).
+
 ## ❌ Phase 5 — Support for non-Claude local agents (dropped 2026-08-10)
 
 Was: per-client stdio/HTTP config for Gemini CLI (`~/.gemini/settings.json`), Codex CLI (`~/.codex/config.toml`), and ChatGPT desktop, plus snippets in `docs/clients/` — no protocol changes, just config and spawning-quirk capture.

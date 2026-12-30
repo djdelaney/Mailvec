@@ -34,4 +34,4 @@ Start with one installation path. The pages below are grouped by the task you ar
 
 ## Further reading
 
-[Future ideas](future-ideas.md) tracks deferred work; [CHANGELOG](../CHANGELOG.md) records shipped changes. Design proposals live in [proposals/](proposals/): [read state and `mark_read`](proposals/read-state.md).
+[Future ideas](future-ideas.md) tracks deferred work; [CHANGELOG](../CHANGELOG.md) records shipped changes. Design proposals live in [proposals/](proposals/): [read state and `mark_read`](proposals/read-state.md), [attachment downloads](proposals/attachment-downloads.md).

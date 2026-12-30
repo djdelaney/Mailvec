@@ -1,7 +1,11 @@
 # Proposal: download an attachment's original bytes
 
-**Status:** proposed 2026-12-30. Nothing is built. Decisions wanted are [at the end](#decisions).
+**Status:** approved and built 2026-12-30, unreleased and off by default. Not yet tried through a live
+Cloudflare edge. The decisions are [at the end](#decisions).
 **Release impact:** new optional tool, HTTP route and settings, so a **minor** bump.
+
+How it behaves today is in [security](../security.md#attachment-downloads) and
+[reading attachments](../attachments.md#create_attachment_download--the-original-file); this page is the reasoning.
 
 ## Problem
 
@@ -10,7 +14,7 @@ cannot get the file. A 10 MB PDF as base64 is about 13.5 million characters, so
 the bytes cannot travel through a tool result. They have to go from Mailvec to
 the agent's disk without passing through the model.
 
-## Recommended design
+## Design
 
 Two steps, off by default:
 
@@ -73,20 +77,18 @@ three options use the same route and grant code:
 | Works from any shell | Yes | Only where the token is configured | Yes |
 | Edge logs | None | Yes | None |
 
-**I recommend B.** Cloudflare says Bypass requests are not logged, says not to use
+**A was chosen.** The proposal recommended B: Cloudflare says Bypass requests are not logged, says not to use
 Bypass as a persistent access mechanism, and suggests
 [Service Auth](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/)
-instead. The extra setup is small because a cloud environment must be configured
-to reach the hostname anyway. On its own, the service token fetches nothing.
+instead. A works from any shell with nothing to configure in it, and Knapper has
+run A in production since 2026-11-08.
 
-With A or C, the grant is the only authentication. That is a deliberate exception
-to the rule, and `CLAUDE.md` would need to say so. Knapper has run A in production
-since 2026-11-08.
+With A the grant is the only authentication. That is a deliberate exception to the
+rule, and `CLAUDE.md` records it.
 
 **For any public origin, `Mcp:Access` must be on or the server refuses to start.**
 If the `/download` rule were ever too broad, that origin check is what would still
-protect the mail tools. With B, the origin also checks the assertion's audience.
-A and C need an explicit `Mcp:Download:AllowGrantOnly=true`.
+protect the mail tools.
 
 ### 2. Grant scope
 
@@ -95,8 +97,7 @@ random values. Only the token's hash is stored, and it is compared in constant
 time. A restart invalidates everything. A dropped transfer means asking again.
 
 **Not bound to the caller's identity**, because it could not be enforced: the
-`curl` arrives as nobody (A, C) or as the service token (B), never as the person
-who called the tool. The log records who requested each grant when Access is on.
+`curl` arrives as nobody, never as the person who called the tool. The log records who requested each grant when Access is on.
 
 ### 3. Prompt injection
 
@@ -112,24 +113,42 @@ mailbox. Mailvec cannot prevent that; it can make it deliberate and visible.
 - One log line per grant and per transfer: grant ID, internal message ID, part
   index, size and outcome. Never a token, filename or subject.
 
-The injection eval has not covered this tool. I suggest adding a case and running
-it before you enable the tool. That run is billed, so it needs your go-ahead.
+The injection eval has not covered this tool. A case for it is worth running before
+the tool is enabled. That run is billed.
 
 ### 4. Memory
 
 The existing limiter covers only the MCP endpoint, **so the new route would not
 be covered**. It gets its own bounds:
 
-- At most 4 live grants and 50 MB held in total. Space is reserved before
-  decoding, at the full per-file limit, then reduced to the real size.
-- One decode at a time. I estimate each briefly needs about 100 MB for a 25 MB
-  file (message, parser reply and decoded bytes). I will measure it.
+- At most 4 live grants and twice the per-file limit (50 MB) held in total. Space
+  is reserved before decoding, at the full per-file limit, then reduced to the
+  real size.
+- One decode at a time.
+- After a file of 4 MB or more, the server runs a full garbage collection so the
+  decode's buffers go back to the system.
 - Bytes count until the send finishes or hits the 120 s deadline. Sends go out in
   small chunks, so the web server does not buffer a second copy.
 - A bad token costs one hash and one lookup, and refusal logging is capped.
 
-This matters because memory pressure in the `mcp` container evicts cached vectors
-and slows search.
+Measured 2026-12-30 in a 4-core cloud session, fetching the same 25 MB file back to
+back through a separate parse service (`mcp` memory, about 100 MB at start):
+
+| | Resident | Peak |
+| --- | --- | --- |
+| Without the collection, after 14 fetches | 1,341 MB, still rising | 1,341 MB |
+| With it, after 1 fetch | 237 to 268 MB | 338 to 360 MB |
+| With it, after 30 fetches | 671 MB, flat since the 15th | 795 to 820 MB |
+| With it, one more fetch after a 35 s pause | 507 MB | 895 to 901 MB |
+
+A second fetch after the pause left 286 to 413 MB, so the memory comes back once the
+burst ends. The growth during a burst looks like the runtime's shared buffer pool,
+which holds large buffers for a while; that was not traced. One shorter run went
+higher than these, to 788 MB resident and 913 MB peak.
+
+The proposal's estimate, about 100 MB, was too low. Each fetch took well under a
+second. This matters because memory pressure in the `mcp` container evicts cached
+vectors and slows search; its limit is 3 GB, of which vectors use about 1.2 GB.
 
 ### 5. Reachability
 
@@ -143,7 +162,7 @@ description explains them:
 | --- | --- | --- |
 | `http_connect` 403, `http_code` 000 | The sandbox blocked the hostname; the grant is unused | Tell the user to allow the host |
 | Exit 6 or 7 | Never connected; the grant is unused | Same; do not loop |
-| 302, 401 or 403 | Cloudflare or a Mailvec network or host check refused it | Tell the user; do not loop |
+| `http_code` 302, 401 or 403 | Cloudflare or a Mailvec network or host check refused it | Tell the user; do not loop |
 | 404 | Grant refused, or the feature is off | Ask for one new grant |
 | Hash mismatch or dropped connection | Incomplete file, already deleted | Ask for one new grant |
 
@@ -163,7 +182,12 @@ the HTTP server, so the server would not know its grants.
 - Parser `Unavailable` means "retry". Too large, missing `.eml`, out-of-range part
   and a path outside the Maildir each get a fixed message that reveals no path.
 - **Attached emails (`message/rfc822`) are refused in this version.** The decoder
-  re-serializes them, so the result might not match the original.
+  re-serializes them, so the result might not match the original. An `.eml` sent
+  as an ordinary file works.
+- **"Original" means the attachment as decoded from Mailvec's stored copy of the
+  message.** For base64, which is how mail programs send binary files, that is the
+  sender's file exactly. A text file sent unencoded may differ in its line endings,
+  because mail systems, and probably mbsync, rewrite those.
 - The SHA-256 proves the transfer was intact. It does not prove the file is safe
   or that the sender is genuine.
 
@@ -174,12 +198,9 @@ the HTTP server, so the server would not know its grants.
 | `Mcp:Download:Enabled` | `false` | Turns on the tool and the route together |
 | `Mcp:Download:PublicOrigin` | empty | Origin used in URLs, never taken from request headers |
 | `Mcp:Download:MaxBytes` | 25 MB | Per-file limit |
-| `Mcp:Download:AllowGrantOnly` | `false` | Accept options A or C |
-| `Mcp:Access:DownloadAudience` | empty | Audience of the `/download` Access application (option B) |
 
 Startup refuses incoherent settings: a missing origin, a public origin without
-HTTPS or `Mcp:Access`, neither or both of the last two keys on a public origin, a
-host missing from `Mcp:AllowedHosts`, or the tool in `Mcp:DisabledTools` while the
+HTTPS or `Mcp:Access`, a host missing from `Mcp:AllowedHosts`, or the tool in `Mcp:DisabledTools` while the
 feature is on. Docker on a Mac may use `http://127.0.0.1:3333` without Access; the
 mail tools are already open to local processes there.
 
@@ -187,49 +208,16 @@ mail tools are already open to local processes there.
 everything under `/download` and returns 404 for anything else, including
 encoded-slash paths. When the feature is off, nothing is mapped there.
 
-## What you would change by hand
+## Cloudflare changes made by hand
 
-For option B:
-
-1. Turn on `Mcp:Access` if it is off, and confirm the connector still works.
-2. Create a service token used only for downloads.
-3. Add an Access application for path `/download` on the Mailvec hostname, with one
-   **Service Auth** policy that includes only that token. Put its audience tag in
-   `.env`.
-4. Check that the root application does not admit the token ("Any Access Service
-   Token" would), and leave it out of `MCP_ACCESS_ALLOWED_IDENTITIES`.
-5. Allow the hostname in the cloud environment and give it the token.
-
-**Step 5 needs a trial first.** Cloudflare can read a service token from
-[one header holding JSON](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/),
-which may let the environment's proxy add it without the agent seeing it. I have
-not tested that. The fallback is two environment variables read by the recipe. The
-agent could see those, but they are useless without a grant.
-
-For option A, replace steps 2 to 5 with a **Bypass** application on `/download`, and
-allow the hostname in the cloud environment.
-
-Afterwards, probe from outside: `/download/x` returns Mailvec's 404 with the token
-and an Access refusal without it, `/` still refuses the token, and `/downloadx` and
-`/download/../` still reach the root application.
-
-## Tests and docs
-
-All the tests in the request, plus: concurrent claims yield one success; the
-download audience is refused on `/`, `/health` and `/up`; every refusal is
-byte-identical; hostile filenames; the memory budget under concurrent requests;
-the send deadline; each refused configuration; and the shipped recipe run with
-real `bash` and `curl`.
-
-When enabled, `view_attachment`'s "can't be shown inline" message will point to the
-new tool. `McpSurfaceTests`, both `CLAUDE.md` files, and the security, remote-access,
-Docker and attachment docs change in the same PR.
+A **Bypass** application on `/download`. The steps and the probes to run afterwards
+are in [remote access](../remote-access-cloudflare.md#attachment-downloads).
 
 ## Decisions
 
-1. **Edge policy:** A, B or C? I recommend B, falling back to A if you want this to
-   work from any shell without setup.
-2. **Require `Mcp:Access` for public downloads?** I recommend yes. If it is off
-   today, you would have to turn it on first.
-3. **Refuse attached emails in this version?** I recommend yes. Supporting them
-   means changing the shared decoder.
+Made by the owner on 2026-12-30:
+
+1. **Edge policy:** A, Bypass on `/download`.
+2. **`Mcp:Access` is required** for a public origin.
+3. **Attached emails are refused** in this version. Supporting them means changing
+   the shared decoder.

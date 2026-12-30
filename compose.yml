@@ -251,6 +251,14 @@ services:
       # going and reading McpOptions. Set false only if something genuinely
       # off-box needs the detailed body — and prefer pointing it at /up instead.
       Mcp__RestrictHealthToLoopback: ${MCP_RESTRICT_HEALTH_TO_LOOPBACK:-true}
+      # Optional: lets an agent with a shell fetch an attachment's original
+      # bytes. Off = no tool and no /download route. With a public origin it
+      # needs Mcp__Access__Enabled above (the server refuses to start without
+      # it) and a Cloudflare Access Bypass on /download. Read docs/security.md
+      # "Attachment downloads" before turning it on.
+      Mcp__Download__Enabled: ${MCP_DOWNLOAD_ENABLED:-false}
+      Mcp__Download__PublicOrigin: ${MCP_DOWNLOAD_PUBLIC_ORIGIN:-}
+      Mcp__Download__MaxBytes: ${MCP_DOWNLOAD_MAX_BYTES:-26214400}
       #
       # Drops the two tools that feed mail bytes to native parsers
       # (PDFium/SkiaSharp) on demand. It's the native parsing that's the risk,

@@ -61,6 +61,14 @@ internal static class ToolSurface
     /// </summary>
     internal const string MarkRead = "mark_read";
 
+    /// <summary>
+    /// The optional download tool (<c>Mcp:Download:Enabled</c>, HTTP only).
+    /// It changes nothing in the mailbox but hands a whole file to the
+    /// caller's shell, so it is outside the core surface and not annotated
+    /// read-only.
+    /// </summary>
+    internal const string Download = "create_attachment_download";
+
     // Every tool class that exists. Keep in lockstep with the
     // [McpServerTool(Name = ...)] attributes; a test reflects the attributes
     // and fails on drift.
@@ -68,17 +76,20 @@ internal static class ToolSurface
         new Dictionary<string, Type>(Core, StringComparer.OrdinalIgnoreCase)
         {
             [MarkRead] = typeof(MarkReadTool),
+            [Download] = typeof(CreateAttachmentDownloadTool),
         };
 
     /// <summary>
     /// The tool classes to register: the core surface, plus <c>mark_read</c>
-    /// only when <paramref name="markReadEnabled"/>, minus <paramref name="disabledTools"/>.
+    /// only when <paramref name="markReadEnabled"/> and
+    /// <c>create_attachment_download</c> only when <paramref name="downloadEnabled"/>,
+    /// minus <paramref name="disabledTools"/>.
     /// Throws on a name that isn't a known tool: this option exists for
     /// security posture, and a typo'd entry would silently leave the tool it
     /// meant to disable exposed — fail startup loudly instead (the container
     /// restart policy makes that visible immediately).
     /// </summary>
-    internal static IReadOnlyList<Type> Resolve(IEnumerable<string>? disabledTools, bool markReadEnabled = false)
+    internal static IReadOnlyList<Type> Resolve(IEnumerable<string>? disabledTools, bool markReadEnabled = false, bool downloadEnabled = false)
     {
         var disabled = new HashSet<string>(
             (disabledTools ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()),
@@ -96,6 +107,7 @@ internal static class ToolSurface
         return All
             .Where(kv => !disabled.Contains(kv.Key))
             .Where(kv => markReadEnabled || !string.Equals(kv.Key, MarkRead, StringComparison.OrdinalIgnoreCase))
+            .Where(kv => downloadEnabled || !string.Equals(kv.Key, Download, StringComparison.OrdinalIgnoreCase))
             .Select(kv => kv.Value)
             .ToList();
     }

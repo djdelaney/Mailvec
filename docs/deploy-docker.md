@@ -276,6 +276,10 @@ docker compose exec mcp mailvec status
 
 `<backup-path>` must be an absolute path. The old `-wal` and `-shm` files belong to the archive being replaced and are removed with it.
 
+## Optional attachment downloads
+
+Off by default. `MCP_DOWNLOAD_ENABLED` and `MCP_DOWNLOAD_PUBLIC_ORIGIN` in `.env` let an agent with a shell save an attachment's original file. Behind a tunnel it also needs a Cloudflare change: see [Attachment downloads](remote-access-cloudflare.md#attachment-downloads), and [what it exposes](security.md#attachment-downloads).
+
 ## Resource limits
 
 `compose.yml` sets memory and PID limits for each service. Size them for your corpus and parser workload; do not infer a suitable limit from process RSS alone because SQLite's vector page cache is also charged to the container. Check `docker stats` and the service's cgroup memory peak after indexing and search. If the limit causes cache churn or OOM restarts, increase it and recreate with `docker compose up -d`. For search measurement, see [Search performance](contributing/search-performance.md).
