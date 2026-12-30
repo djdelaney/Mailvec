@@ -1,6 +1,6 @@
 # Proposal: download an attachment's original bytes
 
-**Status:** approved and built 2026-12-30, unreleased and off by default. Not yet tried through a live
+**Status:** approved and built 2026-12-30, released in v0.15.0 and off by default. Not yet tried through a live
 Cloudflare edge. The decisions are [at the end](#decisions).
 **Release impact:** new optional tool, HTTP route and settings, so a **minor** bump.
 
