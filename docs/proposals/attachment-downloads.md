@@ -80,8 +80,7 @@ three options use the same route and grant code:
 **A was chosen.** The proposal recommended B: Cloudflare says Bypass requests are not logged, says not to use
 Bypass as a persistent access mechanism, and suggests
 [Service Auth](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/)
-instead. A works from any shell with nothing to configure in it, and Knapper has
-run A in production since 2026-11-08.
+instead. A works from any shell with nothing to configure in it.
 
 With A the grant is the only authentication. That is a deliberate exception to the
 rule, and `CLAUDE.md` records it.
