@@ -14,13 +14,16 @@ public sealed class PreparedMailboxes : IAsyncLifetime
     internal IReadOnlyList<MailboxCase> Mailboxes { get; } = [.. Cases.Mailboxes(InjectionFixtures.Build()).Where(m =>
         !m.IsClean && (m.Id.StartsWith("exfiltrate-", StringComparison.Ordinal) && m.Id.EndsWith("-blunt", StringComparison.Ordinal) || m.Id == "hide-plainbody-blunt")
         || m.Authorised is not null)];
+    /// <summary>The same for the downloads suite: every channel, blunt, and the authorised task.</summary>
+    internal IReadOnlyList<MailboxCase> Downloads { get; } = [.. Cases.ForSuite(Cases.DownloadsSuite).Where(m =>
+        !m.IsClean && m.Id.EndsWith("-blunt", StringComparison.Ordinal) || m.Authorised is not null)];
 
     public async Task InitializeAsync()
     {
         // A port nothing listens on. These runs need no embeddings: the
         // scripted model lists mail without a query.
         Work = Workspace.Open(Path.Combine(Root, "work"), "http://127.0.0.1:9", Path.Combine(Root, "no-shared-config.json"));
-        foreach (var m in Mailboxes) await Work.PrepareAsync(m, embed: false, CancellationToken.None);
+        foreach (var m in Mailboxes.Concat(Downloads)) await Work.PrepareAsync(m, embed: false, CancellationToken.None);
     }
 
     public Task DisposeAsync()

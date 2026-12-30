@@ -34,15 +34,21 @@ namespace Mailvec.Mcp.Tools;
 /// non-image MIMEs as "unsupported image format" — and we no longer persist the
 /// file to a download directory (that made every read leak mail content to disk
 /// and is meaningless in a containerised deployment).
-/// Nothing saves an attachment to disk; the user's mail client is the way to the file.
+/// Nothing here saves an attachment to disk. The way to the file is the user's
+/// mail client, or <c>create_attachment_download</c> where that is enabled.
 /// </summary>
 [McpServerToolType]
 public sealed class ViewAttachmentTool(
     MessageRepository messages,
     AttachmentExtractor extractor,
     IOptions<McpOptions> mcpOptions,
-    ToolCallLogger callLog)
+    ToolCallLogger callLog,
+    // Registered only when downloads are on in this process, so its presence is
+    // the answer to "does create_attachment_download exist here?". The option
+    // alone is not: a stdio process can have it set and never offer the tool.
+    Downloads.DownloadsOffered? downloads = null)
 {
+    private readonly bool _downloadsOn = downloads is not null;
     private readonly McpOptions _mcp = mcpOptions.Value;
     private const string ToolName = "view_attachment";
 
@@ -306,7 +312,7 @@ public sealed class ViewAttachmentTool(
     [SupportedOSPlatform("macos")]
     [SupportedOSPlatform("linux")]
     [SupportedOSPlatform("windows")]
-    private static string BuildSummary(InlineAttachment att, bool isImage, bool imageInlined, bool imageTranscoded, bool textInlined, bool inlineTruncated, int inlineTotalChars)
+    private string BuildSummary(InlineAttachment att, bool isImage, bool imageInlined, bool imageTranscoded, bool textInlined, bool inlineTruncated, int inlineTotalChars)
     {
         var header = $"'{ToolText.Label(att.FileName, "attachment")}' ({ToolText.Label(att.ContentType, "unknown type")}, {FormatSize(att.SizeBytes)})";
         if (imageInlined)
@@ -316,7 +322,7 @@ public sealed class ViewAttachmentTool(
         if (isImage)
             return
                 $"{header}. This image format can't be decoded for inline display (e.g. HEIC or SVG). " +
-                "The user can open the original message in their mail client to get the file.";
+                "The user can open the original message in their mail client to get the file." + DownloadHint();
         if (textInlined)
             return inlineTruncated
                 ? $"{header} — first {GetAttachmentTextTool.DefaultMaxChars:N0} of {inlineTotalChars:N0} decoded chars included below; " +
@@ -325,8 +331,12 @@ public sealed class ViewAttachmentTool(
         return
             $"{header}. This type can't be shown inline. " +
             "For a PDF, call get_attachment_page_image to view a page as an image; " +
-            "for any document, call get_attachment_text to read its extracted text.";
+            "for any document, call get_attachment_text to read its extracted text." + DownloadHint();
     }
+
+    private string DownloadHint() => _downloadsOn
+        ? $" If the user asked for the file itself and you have a shell, call {ToolSurface.Download}."
+        : "";
 
     /// <summary>
     /// The too-large sentence, written here rather than taken from

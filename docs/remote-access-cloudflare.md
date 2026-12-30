@@ -35,6 +35,37 @@ Get AUD tags from each application's Additional settings in Zero Trust. Recreate
 
 The identity allowlist matters even with separate audiences: if the root Access policy admits a monitoring token, Cloudflare can issue it a root-application assertion. An allowlist at the origin can still refuse that identity.
 
+## Attachment downloads
+
+Optional. Read [what this exposes](security.md#attachment-downloads) first. It lets an agent's `curl` through to `/download` without a login; the MCP server checks a single-use grant instead.
+
+1. Turn on [`Mcp:Access`](#origin-validation-of-the-access-assertion-mcpaccess) if it is off, and confirm the connector still works. The server refuses to start with downloads on a public origin and `Mcp:Access` off.
+2. In `.env`, set `MCP_DOWNLOAD_ENABLED=true` and `MCP_DOWNLOAD_PUBLIC_ORIGIN=https://<your hostname>`. Run `docker compose up -d mcp`.
+3. In Zero Trust, add a self-hosted Access application for the same hostname with the path `download`, and one policy: action **Bypass**, include **Everyone**. Leave the root application as it is.
+4. If the agent runs in a sandbox with a network allowlist, such as a Claude cloud environment, allow the hostname there. The connector takes a different network path, so its tools working does not show that `curl` will.
+5. Reconnect the connector if the new tool does not appear.
+
+Then check from outside, without credentials:
+
+```sh
+H=https://mailvec.example.com
+# Mailvec's own refusal: 404, empty body, and "cache-control: no-store, no-transform".
+curl -si $H/download/x
+
+# Everything else must still be refused by Cloudflare. The status code cannot
+# show that on its own, because Mailvec also answers 401. Look for Access's own
+# markers, or a plain 403, which is how an application that admits only a service
+# token (such as the one for /up) refuses.
+for p in / /up /health /downloadx /download/../ /download/%2e%2e/up; do
+  if curl -si --path-as-is "$H$p" | grep -qiE '^HTTP/[0-9.]+ 403|cloudflareaccess\.com|resource_metadata='
+  then echo "ok    $p"; else echo "WRONG $p"; fi
+done
+```
+
+`WRONG` means that path got past Access, so the Bypass is wider than `/download`: set `MCP_DOWNLOAD_ENABLED=false` and fix it. Finish by asking an agent with a shell to download an attachment. `docker compose logs mcp | grep "download grant="` should show the grant issued and then sent.
+
+To turn it off, set `MCP_DOWNLOAD_ENABLED=false`, run `docker compose up -d mcp`, and delete the Bypass application.
+
 ## Verify
 
 Use your own hostname in these commands. For the last probe, set `CF_ID` and `CF_SECRET` to the monitoring token's credentials in your shell.

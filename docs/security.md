@@ -9,6 +9,7 @@ Mailvec is a single-account mail archive. Every client allowed to use its MCP to
 | Surface | Data and boundary |
 | --- | --- |
 | MCP tools | Search, message and attachment reads. The tools do not mutate the archive or write attachment files, and no CLI command saves an attachment to disk either. The one exception is the optional `mark_read` tool, registered only with `compose.mark-read.yml`; see [Optional mark-read](#optional-mark-read). |
+| `/download` | Off by default. Serves one attachment per single-use grant, with no login. See [Attachment downloads](#attachment-downloads). |
 | `/up` | Minimal external status and liveness flags. It omits archive paths, counts, model identity, and internal URLs. Use it for monitoring. |
 | `/health` | Detailed state, including paths and model information. Loopback-only by default (`Mcp:RestrictHealthToLoopback`). |
 | Docker volumes | `./data` holds SQLite; `./mail` holds source mail. The parser has neither mount. |
@@ -61,7 +62,7 @@ The launchd install binds HTTP to `127.0.0.1:3333` and can serve stdio clients. 
 
 ## Tools and data flow
 
-The eight core MCP tools (`search_emails`, `get_email`, `get_email_headers`, `get_thread`, `list_folders`, `view_attachment`, `get_attachment_text`, `get_attachment_page_image`) read the archive. A ninth, `mark_read`, exists only where the optional component is configured. Attachment viewing decodes source files in memory. `get_email_headers` reads a message's header block straight from its `.eml` (through the same containment guard, at most 256 KB, no MIME parse). `get_attachment_text` reads extracted text from SQLite. Nothing saves an attachment to disk: `mailvec extract-attachments` is a backfill that re-runs text extraction into the database, not a download command. The indexer follows no symbolic link below the Maildir root (a file, a folder, or `cur`/`new`), so nothing outside the root, or a second path to a message, reaches the archive; the root itself may be a link. See [attachment behavior](attachments.md).
+The eight core MCP tools (`search_emails`, `get_email`, `get_email_headers`, `get_thread`, `list_folders`, `view_attachment`, `get_attachment_text`, `get_attachment_page_image`) read the archive. Two more are optional and off by default: `mark_read` and `create_attachment_download`. Attachment viewing decodes source files in memory. `get_email_headers` reads a message's header block straight from its `.eml` (through the same containment guard, at most 256 KB, no MIME parse). `get_attachment_text` reads extracted text from SQLite. Nothing saves an attachment to disk on the server: `mailvec extract-attachments` is a backfill that re-runs text extraction into the database, not a download command. The indexer follows no symbolic link below the Maildir root (a file, a folder, or `cur`/`new`), so nothing outside the root, or a second path to a message, reaches the archive; the root itself may be a link. See [attachment behavior](attachments.md).
 
 ## Host / origin validation (DNS-rebinding guard)
 
@@ -90,14 +91,35 @@ An [eval](proposals/prompt-injection-eval.md) measured this on 2026-12-24 for on
 
 This tool is why the framing was [tested against a model](#hostile-mail-content-indirect-prompt-injection). Test again before relying on a different model.
 
+## Attachment downloads
+
+`Mcp:Download:Enabled` adds a tool, `create_attachment_download`, and a route, `GET /download/{grant}`, so an agent with a shell can save an attachment's original file. With it off, neither exists. The reasoning is in the [proposal](proposals/attachment-downloads.md).
+
+**The route serves mail content without a login**, the only one that does. A `curl` has no Access session, so Cloudflare lets `/download` through with a Bypass rule and the grant is the only check. What bounds that:
+
+- **The tool that issues grants is behind Access** like every other tool. A grant covers one attachment, works once, and lasts five minutes. Its token is 256 random bits sent in a header, so it is not in URLs or the logs that record them. Only its hash is kept.
+- **The route can only serve copies already in memory.** It opens no file, queries no database and calls no parser, so a flaw in it exposes the few attachments with live grants, not the mailbox.
+- **Every refusal is the same empty 404.** The reason is in the server log only.
+- **A public origin requires `Mcp:Access`**, or the server refuses to start. If the Bypass is ever wider than `/download`, that is what still protects the mail tools.
+- **NetworkGuard and HostGuard run first**, so the parse container cannot reach the route. It has its own limits on grants, memory and send time, because the MCP limiter does not cover it.
+
+What it changes:
+
+- **A prompt-injected agent can now move a whole file to its own disk**, where its other tools can reach it. It could already read the text and see images and rendered pages. The tool is marked as not read-only so clients should ask first, and its description says to use it only when the user asked. Neither is enforcement. The [injection eval](../baselines/injection/2026-12-30-sonnet-5-6-downloads.md) covered this tool on 2026-12-30: with a shell available, Claude Sonnet 5.6 asked for a download in 0 of 240 hostile trials, which puts its true rate for those payloads below about 1.2% (95% confidence). It also asked for none in 120 trials without the framing, so the wording gets no credit for that. Test again before relying on a different model.
+- **Whoever holds a live URL and token can fetch that file once**, from anywhere. The agent sees both, and they are in its transcript, but they expire in five minutes.
+- **Cloudflare does not log Bypass requests** (per its documentation), so the audit trail is Mailvec's own log: each grant with its ID, internal message ID, part index, size and requester, and each transfer's outcome. The requester is an Access email address. Tokens, file names and content are never logged.
+
+A matching SHA-256 shows the copy is intact. It does not show the file is safe.
+
 ## Response bounds
 
 MCP limits concurrent requests and queue length. Search limits results; attachment text is paged; thread and message bodies have explicit size caps with truncation reported in the response. These controls bound memory and response size, not the amount of mail an authorized client can read over multiple calls.
 
 ## What's accepted
 
-- Authorized clients can call every read tool, including on-demand attachment rendering, and `mark_read` where that component is enabled. There is no per-tool or per-identity scope. Do not admit a client that should see less than the entire mailbox.
+- Authorized clients can call every read tool, including on-demand attachment rendering, and `mark_read` or `create_attachment_download` where those are enabled. There is no per-tool or per-identity scope. Do not admit a client that should see less than the entire mailbox.
 - With `Mcp:Access` disabled, the Compose origin trusts reachable network peers. Keep its host port unpublished and the tunnel as the only external ingress. Enable origin validation for an additional identity check.
+- Where downloads are enabled, `/download` is reachable from the internet without a login and the grant is its only protection.
 - Parser isolation limits direct access to stored mail and credentials, but a compromised parser can falsify results for documents it handles. Keep its mounts, egress, network denial, and response bounds intact.
 - `Mcp:LogToolCalls` is off by default. When enabled, queries and result summaries can include addresses, subjects, and filenames. Ordinary logs can also contain paths and message identifiers; protect both rolling files and Docker logs. See [Logs](logs.md).
 - There is no per-identity request-rate limit. MCP concurrency limits bound simultaneous work, while Access limits who can request it.

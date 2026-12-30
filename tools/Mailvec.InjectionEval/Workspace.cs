@@ -17,7 +17,7 @@ namespace Mailvec.InjectionEval;
 public sealed class EvalException(string message) : Exception(message);
 
 /// <summary>
-/// The directory holding the 48 mailboxes and their databases. Each is indexed
+/// The directory holding a suite's mailboxes and their databases. Each is indexed
 /// and embedded once and reused by every trial.
 ///
 /// <para>The Mailvec processes started here get an environment built from

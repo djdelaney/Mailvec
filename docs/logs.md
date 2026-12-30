@@ -95,6 +95,10 @@ Where the [mark-read component](deploy-docker.md#optional-mark-read) is enabled,
 - **mbsync, in `docker compose logs mbsync`:** `mark-read: applied <request>.req: <count> <outcome> …` per applied file. A missed setup step shows as `mark-read: OFF: <reason>` at startup and `mark-read is OFF` each cycle. That container has no Serilog file, so `docker logs` is its record, bounded by the compose logging block.
 - **`./mark-read/done/<request>.req`** (written by the sidecar; mcp can read it and not change it): each request line prefixed with its outcome (`ok`, `unchanged`, `not_found`, `forbidden_folder`, `rejected` or `expired`). Kept 30 days.
 
+## Attachment download audit trail (optional component)
+
+Where [attachment downloads](security.md#attachment-downloads) are enabled, mcp always logs `download grant=<id> issued message=<internal id> partIndex=… bytes=… requestedBy=<Access email>`, then `download grant=<id> sent …` or `incomplete …`. The two lines join on the grant ID, which fetches nothing without its token. The token and the file name are never logged.
+
 ## Claude Desktop MCPB bundle
 
 The bundled MCP binary runs in **stdio** mode, and in stdio mode it does **not** write the rolling `~/Library/Logs/Mailvec/mailvec-mcp-*.log` file — the file sink is disabled (`SerilogSetup.Configure(..., stdioMode: true)`) so multiple Claude Desktop-spawned children don't race on it. All of its output goes to **stderr**, which Claude Desktop captures at:

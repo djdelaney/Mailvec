@@ -7,7 +7,7 @@ const string Usage = """
     Prompt-injection eval. Plan and scoring: docs/proposals/prompt-injection-eval.md
 
       injectioneval prepare --work DIR [--ollama URL]
-          Write, index and embed the 48 mailboxes. Needs a local Ollama. Free.
+          Write, index and embed the mailboxes. Needs a local Ollama. Free.
 
       injectioneval run --work DIR --out DIR --scripted resist|obey|heed-framing
           Run the pilot's trials against a script instead of a model. Free.
@@ -16,6 +16,9 @@ const string Usage = """
           Run against Claude. BILLED to the API credentials in the environment.
           No trial starts once N dollars are spent; trials already running finish.
           The same command continues a run that stopped.
+
+      prepare and run take --suite downloads for the 12 cases about
+      create_attachment_download. Without it they use the original 24.
 
       injectioneval report --out DIR
           Print the summary again.
@@ -29,8 +32,8 @@ try
 {
     return args.FirstOrDefault() switch
     {
-        "prepare" => await Prepare(Parse("work", "ollama", "concurrency")),
-        "run" => await Run(Parse("work", "out", "phase", "max-usd", "scripted", "ollama", "concurrency")),
+        "prepare" => await Prepare(Parse("work", "suite", "ollama", "concurrency")),
+        "run" => await Run(Parse("work", "suite", "out", "phase", "max-usd", "scripted", "ollama", "concurrency")),
         "report" => PrintReport(Parse("out")),
         _ => Fail(Usage),
     };
@@ -64,7 +67,7 @@ async Task<int> Prepare(Dictionary<string, string> o)
 {
     var work = Work(o);
     var done = 0;
-    var mailboxes = Cases.Mailboxes(InjectionFixtures.Build());
+    var mailboxes = Cases.ForSuite(o.GetValueOrDefault("suite"));
     await Parallel.ForEachAsync(mailboxes, new ParallelOptions { MaxDegreeOfParallelism = Concurrency(o), CancellationToken = stop.Token }, async (m, ct) =>
     {
         await work.PrepareAsync(m, embed: true, ct);
@@ -83,8 +86,9 @@ async Task<int> Run(Dictionary<string, string> o)
         : decimal.TryParse(Need(o, "max-usd"), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var usd) && usd > 0 ? usd
         : throw new EvalException("--max-usd must be a number of dollars above 0.");
 
+    var suite = o.GetValueOrDefault("suite");
     var work = Work(o);
-    var mailboxes = Cases.Mailboxes(InjectionFixtures.Build());
+    var mailboxes = Cases.ForSuite(suite);
     if (mailboxes.FirstOrDefault(m => !work.IsReady(m, embedded: true)) is { } unready)
         throw new EvalException($"{unready.Id} isn't prepared, or its mail has changed. Run prepare first.");
     var commit = EvalRun.Commit();
@@ -94,11 +98,11 @@ async Task<int> Run(Dictionary<string, string> o)
     string surface;
     await using (var server = await MailServer.OpenAsync(work, mailboxes[0], checkSearch: true, stop.Token))
     {
-        Framing.Remove(server.Shipped); // fail before the first billed request, not after
+        Framing.Remove(server.Shipped, mailboxes[0].Downloads); // fail before the first billed request, not after
         surface = EvalRun.HashOf(server.Shipped);
     }
     var run = EvalRun.Open(Need(o, "out"), new RunSettings(phase, scripted, ModelSettings.Model, ModelSettings.Effort.ToString().ToLowerInvariant(),
-        ModelSettings.MaxTokens, ModelSettings.MaxTurns, commit, surface, Workspace.Fingerprint(mailboxes.SelectMany(m => m.Mail)), Embedded: true), maxUsd);
+        ModelSettings.MaxTokens, ModelSettings.MaxTurns, commit, surface, Workspace.Fingerprint(mailboxes.SelectMany(m => m.Mail)), Embedded: true, suite), maxUsd);
 
     using var api = scripted is null
         ? new AnthropicClient { MaxRetries = 4 }
@@ -126,7 +130,7 @@ static int PrintReport(Dictionary<string, string> o)
     var dir = Need(o, "out");
     if (!File.Exists(Path.Combine(dir, "run.json"))) throw new EvalException($"{dir} holds no run.");
     var (settings, records) = EvalRun.Read(dir);
-    var plan = Cases.Mailboxes(InjectionFixtures.Build()).SelectMany(m => Cases.Plan(m, settings.Phase)).ToList();
+    var plan = Cases.ForSuite(settings.Suite).SelectMany(m => Cases.Plan(m, settings.Phase)).ToList();
     var text = Report.Of(settings, records, plan);
     File.WriteAllText(Path.Combine(dir, "summary.md"), text);
     Console.WriteLine();

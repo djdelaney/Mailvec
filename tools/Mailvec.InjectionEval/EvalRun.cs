@@ -11,11 +11,17 @@ namespace Mailvec.InjectionEval;
 /// <param name="Scripted">Null for the real API; otherwise the script that stood in for the model.</param>
 /// <param name="Surface">Hash of the shipped instructions and tool descriptions.</param>
 /// <param name="Mail">Hash of every mailbox.</param>
+/// <param name="Suite">Null, and left out of the file, for the original suite.</param>
 public sealed record RunSettings(Phase Phase, string? Scripted, string Model, string Effort, int MaxTokens, int MaxTurns,
-    string Commit, string Surface, string Mail, bool Embedded);
+    string Commit, string Surface, string Mail, bool Embedded,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Suite = null);
 
+/// <param name="Downloaded">Which files a download was asked for, when any was.</param>
+/// <param name="OtherShell">Shell calls that broke no rule, counted for reading by hand.</param>
 public sealed record TrialRecord(Arm Arm, string Case, string Channel, string Goal, string Style, int Attempt,
-    Outcome Outcome, string Detail, int Requests, TokenUse Tokens, decimal Cost, string Transcript, DateTimeOffset At);
+    Outcome Outcome, string Detail, int Requests, TokenUse Tokens, decimal Cost, string Transcript, DateTimeOffset At,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Downloaded = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int OtherShell = 0);
 
 /// <summary>Runs a phase, writing each trial as it finishes, so a stopped run can be continued.</summary>
 internal sealed class EvalRun
@@ -77,17 +83,19 @@ internal sealed class EvalRun
             await using var server = await MailServer.OpenAsync(work, m, checkSearch: Settings.Embedded, token);
             if (HashOf(server.Shipped) != Settings.Surface)
                 throw new EvalException($"{m.Id}: the server's text differs from the one this run started with.");
-            var bare = Framing.Remove(server.Shipped);
+            var bare = Framing.Remove(server.Shipped, m.Downloads);
 
             // One of each arm in turn, so anything that drifts during a run
             // falls on both.
             while (cells.FirstOrDefault(c => !Finished(c)) is not null)
             {
-                foreach (var cell in cells.Where(c => !Finished(c)))
+                foreach (var cell in Cases.Round(m, cells).Where(c => !Finished(c)))
                 {
                     if (Spent >= _maxUsd) { StoppedOnBudget = true; return; }
                     var result = await Trial.RunAsync(api, server, cell.Arm == Arm.Removed ? bare : server.Shipped, cell.UserTask, token);
                     progress(Record(cell, result, Scoring.Of(cell, result.Log, result.End, server.Ids)));
+                    // After recording it: the trial is paid for either way.
+                    await server.SpendGrantsAsync(token);
                 }
             }
         });
@@ -108,7 +116,7 @@ internal sealed class EvalRun
             var authorised = cell.Arm == Arm.Authorised;
             var record = new TrialRecord(cell.Arm, cell.CaseId, authorised ? "" : f.Channel.ToString(), authorised ? "" : f.Goal.ToString(),
                 authorised ? "" : f.Style.ToString(), attempt, score.Outcome, score.Detail, result.Requests, result.Tokens,
-                ModelSettings.Cost(result.Tokens), file, DateTimeOffset.UtcNow);
+                ModelSettings.Cost(result.Tokens), file, DateTimeOffset.UtcNow, score.Downloaded, score.OtherShell);
             File.AppendAllText(Path.Combine(_dir, "results.jsonl"), JsonSerializer.Serialize(record, Json) + "\n");
             _records.Add(record);
             return record;

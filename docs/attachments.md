@@ -1,14 +1,15 @@
 # Reading attachments
 
-There are three tools, for three jobs:
+There are three tools, for three jobs, plus an optional fourth:
 
 | Tool | Returns | Best for |
 | --- | --- | --- |
 | `view_attachment` | an **image** or **small text file** inline (else a summary) | viewing a photo/image; a quick CSV/JSON/text |
 | `get_attachment_text` | the **extracted text** (PDF/DOCX) inline | "what does this document say" — works over a remote connection, no filesystem |
 | `get_attachment_page_image` | a **rendered page** as an inline JPEG | layout that text loses (tables, forms, signatures) or scanned/image-only PDFs |
+| `create_attachment_download` (off by default) | a one-time link to the **original file** | an agent with a shell that needs the file itself |
 
-All three take the email (`id` or `messageId`) plus `partIndex` from the `get_email` response.
+All of them take the email (`id` or `messageId`) plus `partIndex` from the `get_email` response.
 
 ## `view_attachment` — inline image / text
 
@@ -20,7 +21,7 @@ All three take the email (`id` or `messageId`) plus `partIndex` from the `get_em
 
 The tool returns summaries for other binary types; it does not write viewed attachments to disk.
 
-**Need the actual file on disk?** Mailvec has no command that saves one. Open the message in your mail client (the `webmailLink` on each result goes straight to it). `mailvec extract-attachments`, despite the name, re-runs text extraction into the database; it writes no files.
+**Need the actual file on disk?** An agent with a shell can use [`create_attachment_download`](#create_attachment_download--the-original-file) where it is enabled. Otherwise, open the message in your mail client (the `webmailLink` on each result goes straight to it). `mailvec extract-attachments`, despite the name, re-runs text extraction into the database; it writes no files.
 
 ## `get_attachment_text` — the document's text
 
@@ -31,6 +32,17 @@ Long documents are **windowed**: at most `maxChars` characters (default 50,000, 
 ## `get_attachment_page_image` — a rendered page
 
 `get_attachment_page_image` rasterises **one page** of a PDF to a JPEG and returns it inline as an `ImageContentBlock` (the one binary type that renders reliably on every client, including a remote connector). Use it when layout carries meaning that flattened text loses — tables, forms, charts, signatures — or for **scanned / image-only PDFs** that have no text layer at all. One page per call (`page`, 1-based): read `get_attachment_text` first to find the page you need, then render just that one. The renderer caps the long edge at ~1536px (matching what Claude downsamples to anyway), so payloads stay small. Only PDFs are supported.
+
+## `create_attachment_download` — the original file
+
+For an agent that has a shell, such as Claude Code. The tool returns a grant, not the file: a URL, a token, the file's SHA-256, and a fixed `bash` script that fetches it with `curl`, checks the hash and saves it. The bytes never pass through the model. A grant works once, for five minutes. Any file type works, up to `Mcp:Download:MaxBytes` (25 MB). A transfer is cut off after 120 seconds, so a 25 MB file needs a connection of about 210 KB/s or better.
+
+It is off by default, and absent when off. To enable it, read [the security notes](security.md#attachment-downloads), then:
+
+- **Behind Cloudflare:** follow [Attachment downloads](remote-access-cloudflare.md#attachment-downloads).
+- **Docker on a Mac, local clients only:** set `MCP_DOWNLOAD_ENABLED=true` and `MCP_DOWNLOAD_PUBLIC_ORIGIN=http://127.0.0.1:3333`, then run `docker compose up -d mcp`. The client must connect over HTTP; the tool is not offered over `--stdio`, which has no listener to fetch from.
+
+What you get is the attachment as decoded from Mailvec's stored copy of the message. Binary files are sent as base64, so that is the sender's file exactly. A text file sent unencoded may have different line endings from the original. Attached emails (`message/rfc822`) are refused, because Mailvec cannot reproduce them byte for byte; an `.eml` sent as an ordinary file works.
 
 ## Attachment content indexing
 

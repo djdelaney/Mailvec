@@ -22,13 +22,15 @@ namespace Mailvec.Mcp.Tests;
 /// (its callers genuinely are loopback); an off-box address is what the
 /// container's cloudflared and sibling containers look like.</para>
 /// </summary>
-internal sealed class RemoteIpStartupFilter(IPAddress remoteIp) : IStartupFilter
+internal sealed class RemoteIpStartupFilter(Func<IPAddress> remoteIp) : IStartupFilter
 {
+    public RemoteIpStartupFilter(IPAddress remoteIp) : this(() => remoteIp) { }
+
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
     {
         app.Use(async (context, nextMiddleware) =>
         {
-            context.Connection.RemoteIpAddress = remoteIp;
+            context.Connection.RemoteIpAddress = remoteIp();
             await nextMiddleware();
         });
         next(app);

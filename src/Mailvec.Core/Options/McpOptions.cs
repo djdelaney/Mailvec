@@ -57,6 +57,12 @@ public sealed class McpOptions
     public MarkReadOptions MarkRead { get; set; } = new();
 
     /// <summary>
+    /// The optional attachment-download component. Off by default, and off
+    /// means neither the tool nor the route exists. See <see cref="DownloadOptions"/>.
+    /// </summary>
+    public DownloadOptions Download { get; set; } = new();
+
+    /// <summary>
     /// Cloudflare Access assertion validation at the origin. Off by default —
     /// see <see cref="AccessOptions"/> for why that's the right default rather
     /// than a gap.
