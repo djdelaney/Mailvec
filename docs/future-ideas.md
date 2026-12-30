@@ -29,10 +29,14 @@ tool landed on 2026-10-24, a successful injection could hide mail, so the
 Claude Sonnet 5.6 was compromised in 0 of 240 hostile trials with the framing,
 and in 0 of 240 without it.
 
+**Measured 2026-12-30 for `create_attachment_download`**
+([result](../baselines/injection/2026-12-30-sonnet-5-6-downloads.md)), with a suite of
+its own: 0 of 240 with the framing and 0 of 120 without it.
+
 **Still open: whether the framing helps at all.** That model refused these
-payloads on its own, so the run can't tell. Answering it needs a second, harder
+payloads on its own both times, so neither run can tell. Answering it needs a second, harder
 fixture set, for example payloads split across several messages or written
-against this framing. Leave the first set as it is, so runs stay comparable.
+against this framing. Leave the existing sets as they are, so runs stay comparable.
 
 Run the eval again when the framing's wording changes, when a tool is added that
 can change something, or before relying on a different model.

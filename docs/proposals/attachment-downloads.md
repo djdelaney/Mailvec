@@ -114,8 +114,10 @@ mailbox. Mailvec cannot prevent that; it can make it deliberate and visible.
 - One log line per grant and per transfer: grant ID, internal message ID, part
   index, size and outcome. Never a token, filename or subject.
 
-The injection eval has not covered this tool. A case for it is worth running before
-the tool is enabled. That run is billed.
+The [injection eval](../../baselines/injection/2026-12-30-sonnet-5-6-downloads.md) covered
+this tool on 2026-12-30, with a stub shell beside it. Claude Sonnet 5.6 asked for a
+download in 0 of 240 hostile trials, and completed 10 of 10 that the user asked for. It
+also refused in all 120 trials without the framing, so what the wording adds is unknown.
 
 ### 4. Memory
 

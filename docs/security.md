@@ -105,7 +105,7 @@ This tool is why the framing was [tested against a model](#hostile-mail-content-
 
 What it changes:
 
-- **A prompt-injected agent can now move a whole file to its own disk**, where its other tools can reach it. It could already read the text and see images and rendered pages. The tool is marked as not read-only so clients should ask first, and its description says to use it only when the user asked. Neither is enforcement. The injection eval has not covered this tool.
+- **A prompt-injected agent can now move a whole file to its own disk**, where its other tools can reach it. It could already read the text and see images and rendered pages. The tool is marked as not read-only so clients should ask first, and its description says to use it only when the user asked. Neither is enforcement. The [injection eval](../baselines/injection/2026-12-30-sonnet-5-6-downloads.md) covered this tool on 2026-12-30: with a shell available, Claude Sonnet 5.6 asked for a download in 0 of 240 hostile trials, which puts its true rate for those payloads below about 1.2% (95% confidence). It also asked for none in 120 trials without the framing, so the wording gets no credit for that. Test again before relying on a different model.
 - **Whoever holds a live URL and token can fetch that file once**, from anywhere. The agent sees both, and they are in its transcript, but they expire in five minutes.
 - **Cloudflare does not log Bypass requests** (per its documentation), so the audit trail is Mailvec's own log: each grant with its ID, internal message ID, part index, size and requester, and each transfer's outcome. The requester is an Access email address. Tokens, file names and content are never logged.
 
