@@ -95,6 +95,8 @@ public class DownloadRouteTests
             first ??= seen;
             seen.ShouldBe(first, $"'{name}' is distinguishable from the other refusals");
             body.ShouldBeEmpty(name);
+            // The operator's probe looks for this to recognise Mailvec's own 404.
+            response.Headers.CacheControl!.ToString().ShouldContain("no-store", Case.Sensitive, name);
         }
 
         // None of that spent the live grant, and the log does tell them apart.

@@ -6,12 +6,13 @@ namespace Mailvec.Mcp.Downloads;
 internal static class DownloadRecipe
 {
     /// <summary>
-    /// Returned as <c>fetch</c>. No value is filled in: the caller sets four
+    /// Returned as its own text block, because inside the JSON one every quote
+    /// would reach the model as \u0022 or \u0027 to undo by hand. No value is filled in: the caller sets four
     /// variables. The token goes to curl on stdin, never its command line. The
     /// file appears at <c>$out</c> only after the hash matches, and an existing
-    /// file is refused before the single-use grant is spent. curl exits 22 both
-    /// for a sandbox proxy that blocks the host and for a refusal by the
-    /// server, so the script tells them apart by status code.
+    /// file is refused before the single-use grant is spent. The
+    /// proxy and http status codes tell a sandbox that blocks the host from a
+    /// refusal by the server; curl's exit code alone does not.
     /// </summary>
     public const string Fetch =
         """
@@ -28,12 +29,15 @@ internal static class DownloadRecipe
         case "$status" in
           *' 200') ;;
           *' 404') echo "The grant was refused (used, expired or unknown). Create ONE new grant and retry once."; exit 1 ;;
+          '200 000') echo "The proxy allowed the host but no reply came back. The grant may still be unused: run this once more, then tell the user."; exit 1 ;;
           *' 000') echo "Never reached Mailvec, so the grant is unused. This sandbox's network policy probably blocks the host: tell the user to allow it. Do not loop."; exit 1 ;;
           *) echo "Refused before the grant was checked (Cloudflare or a host/network rule). Tell the user. Do not loop."; exit 1 ;;
         esac
         got=$( (sha256sum 2>/dev/null || shasum -a 256) < "$tmp" | cut -d' ' -f1)
         [ "$rc" = 0 ] && [ "$got" = "$sha" ] || { echo "Incomplete or altered transfer, deleted. Create ONE new grant and retry once."; exit 1; }
-        mv "$tmp" "$out" && echo "Saved and verified: $out"
+        mv -n "$tmp" "$out"
+        [ ! -e "$tmp" ] || { echo "Verified but not saved: $out appeared meanwhile or cannot be written."; exit 1; }
+        echo "Saved and verified: $out"
         )
         """;
 

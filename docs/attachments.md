@@ -35,7 +35,7 @@ Long documents are **windowed**: at most `maxChars` characters (default 50,000, 
 
 ## `create_attachment_download` — the original file
 
-For an agent that has a shell, such as Claude Code. The tool returns a grant, not the file: a URL, a token, the file's SHA-256, and a fixed `bash` script that fetches it with `curl`, checks the hash and saves it. The bytes never pass through the model. A grant works once, for five minutes. Any file type works, up to `Mcp:Download:MaxBytes` (25 MB).
+For an agent that has a shell, such as Claude Code. The tool returns a grant, not the file: a URL, a token, the file's SHA-256, and a fixed `bash` script that fetches it with `curl`, checks the hash and saves it. The bytes never pass through the model. A grant works once, for five minutes. Any file type works, up to `Mcp:Download:MaxBytes` (25 MB). A transfer is cut off after 120 seconds, so a 25 MB file needs a connection of about 210 KB/s or better.
 
 It is off by default, and absent when off. To enable it, read [the security notes](security.md#attachment-downloads), then:
 

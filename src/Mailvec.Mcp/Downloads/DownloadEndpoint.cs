@@ -45,6 +45,11 @@ internal sealed partial class DownloadEndpoint(
 
     private async Task HandleAsync(HttpContext context)
     {
+        // On refusals too: it is how the operator's probe tells this 404 from
+        // one sent by the tunnel (docs/remote-access-cloudflare.md).
+        context.Response.Headers.CacheControl = "no-store, no-transform";
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+
         if (Refusal(context, out var claim) is { } reason)
         {
             LogRefusal(reason);
@@ -96,8 +101,6 @@ internal sealed partial class DownloadEndpoint(
         // choice, and nothing here should be rendered.
         response.ContentType = "application/octet-stream";
         response.Headers.ContentDisposition = "attachment";
-        response.Headers.XContentTypeOptions = "nosniff";
-        response.Headers.CacheControl = "no-store, no-transform";
 
         using var deadline = new CancellationTokenSource(store.Limits.SendDeadline, time);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, context.RequestAborted);

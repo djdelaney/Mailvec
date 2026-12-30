@@ -50,6 +50,22 @@ public class DownloadGrantStoreTests
     }
 
     [Fact]
+    public async Task A_grant_is_freed_even_when_the_clock_steps_back_past_its_timer()
+    {
+        var store = new DownloadGrantStore(new DownloadLimits(1000)
+        {
+            Lifetime = TimeSpan.FromMilliseconds(100), SweepInterval = TimeSpan.FromMilliseconds(50),
+        }, _time);
+        store.TryReserve()!.Issue(new byte[1000]);
+        _time.Advance(TimeSpan.FromMilliseconds(-400)); // its timer now fires before it has expired
+
+        for (var i = 0; i < 100 && store.SlotsInUse > 0; i++) await Task.Delay(50);
+
+        store.SlotsInUse.ShouldBe(0);
+        store.BytesInUse.ShouldBe(0);
+    }
+
+    [Fact]
     public void A_second_decode_waits_and_then_gives_up()
     {
         var store = new DownloadGrantStore(new DownloadLimits(1000) { DecodeWait = TimeSpan.FromMilliseconds(50) }, _time);

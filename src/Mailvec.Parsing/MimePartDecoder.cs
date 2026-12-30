@@ -94,9 +94,12 @@ public static class MimePartDecoder
         using var ms = new MemoryStream();
         using (var bounded = new BoundedStream(ms, maxBytes, describe))
         {
-            if (entity is MimePart part && part.Content is not null)
+            if (entity is MimePart part)
             {
-                part.Content.DecodeTo(bounded);
+                // Null content is a part with headers and nothing else: an
+                // empty file. WriteTo would hand back those headers as if they
+                // were the attachment.
+                part.Content?.DecodeTo(bounded);
             }
             else
             {

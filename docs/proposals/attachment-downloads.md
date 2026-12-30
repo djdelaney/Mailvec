@@ -25,8 +25,8 @@ Two steps, off by default:
    bytes once. The agent fetches with `curl` and checks the SHA-256.
 
 Response fields: `downloadUrl`, `token`, `expiresAt`, `fileName`, `saveAs`,
-`contentType`, `sizeBytes`, `sha256`, `fetch`. `fetch` is a fixed shell recipe
-with no values filled in. It passes the token on stdin, writes to a private
+`contentType`, `sizeBytes`, `sha256`. A second, plain text block holds a fixed
+shell script with no values filled in, so its quotes arrive unescaped. It passes the token on stdin, writes to a private
 temporary file, and moves it into place only if the hash matches.
 
 - **The GET serves only the in-memory copy.** It opens no file, queries no
@@ -44,7 +44,7 @@ This follows Knapper's download grants. Differences:
 | 401 / 409 / 410 by cause | One identical 404 for every refusal | Required: callers must not learn which case applied. The server log records it |
 | Reads the file twice to catch a torn read | One read | mbsync delivers complete files by rename and does not edit them |
 | Per-person limits and folder allowlist | Neither | One owner, and every admitted client can already read all mail |
-| No send deadline | 120 s | A slow reader could otherwise hold a 25 MB buffer for hours |
+| No send deadline | 120 s | A slow reader could otherwise hold a 25 MB buffer for hours. A 25 MB file therefore needs about 210 KB/s |
 
 ### Alternatives rejected
 
@@ -109,7 +109,8 @@ mailbox. Mailvec cannot prevent that; it can make it deliberate and visible.
   auto-approve it. Clients decide whether to honour that.
 - The description says to use it only when the user asked for the file, never
   because mail content suggested it, and not to open or run the result.
-- The server instructions name it whenever it is on.
+- The server instructions name it whenever it is on. With `mark_read` also on, they
+  pass 2,048 characters, where some clients cut; the tool's description repeats it.
 - One log line per grant and per transfer: grant ID, internal message ID, part
   index, size and outcome. Never a token, filename or subject.
 
@@ -153,15 +154,16 @@ vectors and slows search; its limit is 3 GB, of which vectors use about 1.2 GB.
 ### 5. Reachability
 
 The connector and the agent's shell use different network paths, so Mailvec tools
-can work while `curl` is blocked. Tested in a cloud session on 2026-12-30: with
-`--fail`, a blocked host gives **curl exit 22, the same as a server refusal**. The
-recipe therefore prints curl's `http_connect` and `http_code`, and the tool
-description explains them:
+can work while `curl` is blocked. Tested in a cloud session on 2026-12-30: curl's
+exit code does not reliably separate a blocked host from a server refusal. The
+script therefore reads curl's `http_connect` and `http_code`, and prints what
+happened and what to do:
 
 | Result | Meaning | What the agent does |
 | --- | --- | --- |
 | `http_connect` 403, `http_code` 000 | The sandbox blocked the hostname; the grant is unused | Tell the user to allow the host |
-| Exit 6 or 7 | Never connected; the grant is unused | Same; do not loop |
+| `http_connect` 200, `http_code` 000 | The proxy allowed the host but no reply came | Run it once more, then tell the user |
+| `http_code` 000 with no proxy | Never connected; the grant is unused | Tell the user; do not loop |
 | `http_code` 302, 401 or 403 | Cloudflare or a Mailvec network or host check refused it | Tell the user; do not loop |
 | 404 | Grant refused, or the feature is off | Ask for one new grant |
 | Hash mismatch or dropped connection | Incomplete file, already deleted | Ask for one new grant |

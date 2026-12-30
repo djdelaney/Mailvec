@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Mailvec.Mcp.Downloads;
+using ModelContextProtocol.Protocol;
 using static Mailvec.Mcp.Tests.Downloads.DownloadFactory;
 
 namespace Mailvec.Mcp.Tests.Downloads;
@@ -69,6 +70,40 @@ public class DownloadSocketTests
     }
 
     [Fact]
+    public async Task The_script_runs_exactly_as_a_client_receives_it()
+    {
+        using var run = new Script();
+        var bytes = Binary(5000);
+        var id = run.Factory.Stage(bytes);
+
+        var result = await run.Factory.CallAsync("create_attachment_download", new() { ["id"] = id, ["partIndex"] = 0 });
+
+        var blocks = result.Content.OfType<TextContentBlock>().Select(b => b.Text).ToList();
+        blocks.Count.ShouldBe(2);
+        blocks[1].ShouldNotContain("\\u00", Case.Sensitive, "the model would have to undo the escaping by hand");
+        var grant = JsonDocument.Parse(blocks[0]).RootElement;
+        var (exit, output) = run.Fetch(
+            new IssuedGrant(PathOf(grant).Split('/')[^1], TokenOf(grant), default, grant.GetProperty("sha256").GetString()!),
+            script: blocks[1]);
+
+        exit.ShouldBe(0, output);
+        Sha(File.ReadAllBytes(run.Out)).ShouldBe(Sha(bytes));
+    }
+
+    [Fact]
+    public void The_shipped_script_does_not_overwrite_a_file_that_appears_during_the_transfer()
+    {
+        using var run = new Script();
+        var (exit, output) = run.Fetch(Issue(run.Factory, Binary(1000)),
+            script: "curl() { printf keep > \"$out\"; command curl \"$@\"; }\n" + DownloadRecipe.Fetch);
+
+        exit.ShouldBe(1);
+        output.ShouldContain("Verified but not saved");
+        File.ReadAllText(run.Out).ShouldBe("keep");
+        Directory.GetFiles(run.Dir).Length.ShouldBe(1);
+    }
+
+    [Fact]
     public void The_shipped_script_keeps_nothing_when_the_hash_differs()
     {
         using var run = new Script();
@@ -121,7 +156,7 @@ public class DownloadSocketTests
 
         public Script() => _address = Start(Factory);
 
-        public (int Exit, string Output) Fetch(IssuedGrant grant, string? url = null)
+        public (int Exit, string Output) Fetch(IssuedGrant grant, string? url = null, string? script = null)
         {
             url ??= $"http://127.0.0.1:{_address.Port}/download/{grant.Id}";
             var info = new ProcessStartInfo("bash")
@@ -131,7 +166,7 @@ public class DownloadSocketTests
             foreach (var name in info.Environment.Keys.Where(k => k.EndsWith("_proxy", StringComparison.OrdinalIgnoreCase)).ToList())
                 info.Environment.Remove(name);
             using var process = Process.Start(info)!;
-            process.StandardInput.Write($"url='{url}' token='{grant.Token}' sha='{grant.Sha256}' out='{Out}'\n{DownloadRecipe.Fetch}\n");
+            process.StandardInput.Write($"url='{url}' token='{grant.Token}' sha='{grant.Sha256}' out='{Out}'\n{script ?? DownloadRecipe.Fetch}\n");
             process.StandardInput.Close();
             var error = process.StandardError.ReadToEndAsync();
             var output = process.StandardOutput.ReadToEnd();

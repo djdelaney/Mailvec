@@ -104,6 +104,28 @@ public class CreateAttachmentDownloadToolTests
     }
 
     [Fact]
+    public async Task A_part_with_headers_and_no_body_is_an_empty_file_not_its_own_headers()
+    {
+        using var factory = new DownloadFactory();
+        var eml = """
+            Message-ID: <bare@example.com>
+            From: sender@example.com
+            MIME-Version: 1.0
+            Content-Type: multipart/mixed; boundary="b1"
+
+            --b1
+            Content-Type: application/pdf
+            Content-Disposition: attachment; filename="x.pdf"
+            --b1--
+            """;
+
+        var grant = await factory.PrepareAsync(factory.Stage([], "x.pdf", "application/pdf", eml));
+
+        grant.GetProperty("sizeBytes").GetInt64().ShouldBe(0);
+        grant.GetProperty("sha256").GetString().ShouldBe(Sha([]));
+    }
+
+    [Fact]
     public async Task An_eml_file_sent_as_a_file_still_downloads()
     {
         using var factory = new DownloadFactory();

@@ -53,9 +53,11 @@ H=https://mailvec.example.com
 curl -si $H/download/x
 
 # Everything else must still be refused by Cloudflare. The status code cannot
-# show that, because Mailvec also answers 401, so look for Access's own markers.
+# show that on its own, because Mailvec also answers 401. Look for Access's own
+# markers, or a plain 403, which is how an application that admits only a service
+# token (such as the one for /up) refuses.
 for p in / /up /health /downloadx /download/../ /download/%2e%2e/up; do
-  if curl -si --path-as-is "$H$p" | grep -qiE 'cloudflareaccess\.com|resource_metadata='
+  if curl -si --path-as-is "$H$p" | grep -qiE '^HTTP/[0-9.]+ 403|cloudflareaccess\.com|resource_metadata='
   then echo "ok    $p"; else echo "WRONG $p"; fi
 done
 ```

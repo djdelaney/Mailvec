@@ -14,6 +14,9 @@ internal sealed record DownloadLimits(long MaxBytesPerFile)
 
     public TimeSpan Lifetime { get; init; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>How often an expired grant is looked for again when its timer beat the wall clock.</summary>
+    public TimeSpan SweepInterval { get; init; } = TimeSpan.FromSeconds(5);
+
     /// <summary>How long one send may take; a slow reader would otherwise hold its buffer indefinitely.</summary>
     public TimeSpan SendDeadline { get; init; } = TimeSpan.FromSeconds(120);
 
@@ -91,11 +94,13 @@ internal sealed class DownloadGrantStore(DownloadLimits limits, TimeProvider tim
     /// measured 2026-12-30, 14 downloads in a row passed 1.3 GB and were still
     /// climbing, against about 670 MB with this. In the container the excess
     /// evicts the page-cached vectors search depends on (compose.yml's
-    /// mem_limit note), so the blocking collection is the cheaper side. Small files are not worth one.
+    /// mem_limit note), so the blocking collection is the cheaper side. Sized by
+    /// the message, which is known even when the decode failed. Small ones are
+    /// not worth it.
     /// </summary>
-    public void CollectAfter(long fileBytes)
+    public void CollectAfter(long messageBytes)
     {
-        if (fileBytes >= CollectThresholdBytes)
+        if (messageBytes >= CollectThresholdBytes)
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
@@ -143,8 +148,10 @@ internal sealed class DownloadGrantStore(DownloadLimits limits, TimeProvider tim
             _bytes -= limits.MaxBytesPerFile - bytes.LongLength;
             var grant = new Grant(id, SHA256.HashData(Encoding.UTF8.GetBytes(token)), bytes, expiresAt);
             _live.Add(id, grant);
-            // Frees the memory on time even if nobody calls again.
-            grant.Timer = time.CreateTimer(_ => { lock (_lock) RemoveExpired(); }, null, limits.Lifetime, Timeout.InfiniteTimeSpan);
+            // Frees the memory on time even if nobody calls again. Repeating,
+            // because timers ignore clock changes and ExpiresAt does not: after
+            // a step back a one-shot would find nothing expired and never return.
+            grant.Timer = time.CreateTimer(_ => { lock (_lock) RemoveExpired(); }, null, limits.Lifetime, limits.SweepInterval);
         }
         return new IssuedGrant(id, token, expiresAt, sha256);
     }
